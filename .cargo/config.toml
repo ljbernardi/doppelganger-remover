@@ -1,0 +1,4 @@
+# Embute o runtime do Visual C++ no .exe, para ele abrir em qualquer Windows
+# sem instalar mais nada. Vale só para a compilação com o MSVC.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

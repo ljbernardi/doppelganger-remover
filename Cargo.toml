@@ -1,0 +1,55 @@
+[package]
+name = "doppel-remover"
+version = "2.2.0"
+edition = "2021"
+rust-version = "1.95"
+description = "Doppelganger Remover: encontra e apaga arquivos duplicados, com janela e modo terminal"
+publish = false
+
+[dependencies]
+# Janela. "glow" desenha com OpenGL, presente em praticamente todo computador.
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+egui_extras = { version = "0.38", default-features = false }
+# Caixa "escolher pasta" do próprio sistema.
+rfd = "0.18"
+# Modo terminal (inclui o crossterm, que lê teclado e mouse).
+ratatui = "0.30"
+
+# Miniaturas: só os formatos comuns, todos em Rust puro.
+image = { version = "0.25", default-features = false, features = [
+    "bmp", "gif", "ico", "jpeg", "png", "tiff", "webp",
+] }
+
+# Motor.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+regex = "1"
+sha2 = "0.11"
+trash = "5.4"
+unicode-normalization = "0.1"
+# Abre um arquivo no programa padrão.
+open = { version = "5", features = ["shellexecute-on-windows"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Kernel",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+lto = "thin"
+strip = true
