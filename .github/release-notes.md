@@ -4,8 +4,8 @@ It can also find and remove empty folders. Image thumbnails and direct links to 
 
 ## Download
 
-- **Windows (64-bit):** `doppel-remover-windows.zip`. Extract it and open `doppel-remover.exe`.
-- **Linux (x86-64, glibc 2.31 or newer):** `doppel-remover-linux.tar.gz`. Extract it and run `./doppel-remover`.
+- **Windows (64-bit):** the `.zip` file. Extract it and open `doppel-remover.exe`.
+- **Linux (x86-64, glibc 2.31 or newer):** the `.tar.gz` file. Extract it and run `./doppel-remover`.
 
 No installation needed. The `.exe` is not signed, so Windows may show "Windows protected your PC" the first time: click "More info" and then "Run anyway". `SHA256SUMS.txt` has the checksums of both packages.
 

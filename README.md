@@ -11,8 +11,8 @@ empty folders. Runs on Windows and Linux, in a window or inside the terminal.
 ## Getting started
 
 Download the program from the [latest release](https://github.com/ljbernardi/doppelganger-remover/releases/latest):
-`doppel-remover-windows.zip` or `doppel-remover-linux.tar.gz`. It is a single file that
-needs no installation. Extract it, open `doppel-remover.exe` (Windows) or
+the `.zip` for Windows or the `.tar.gz` for Linux. It is a single file that needs no
+installation. Extract it, open `doppel-remover.exe` (Windows) or
 `doppel-remover` (Linux), choose a folder and click Search.
 
 The `.exe` is not signed, so Windows may show "Windows protected your PC" the first

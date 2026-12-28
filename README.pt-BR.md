@@ -12,8 +12,8 @@ dentro do terminal.
 ## Começar
 
 Baixe o programa na [versão mais recente](https://github.com/ljbernardi/doppelganger-remover/releases/latest):
-`doppel-remover-windows.zip` ou `doppel-remover-linux.tar.gz`. É um arquivo só, que não
-precisa de instalação. Extraia, abra o `doppel-remover.exe` (Windows) ou o
+o `.zip` para Windows ou o `.tar.gz` para Linux. É um arquivo só, que não precisa de
+instalação. Extraia, abra o `doppel-remover.exe` (Windows) ou o
 `doppel-remover` (Linux), escolha uma pasta e clique em Procurar.
 
 O `.exe` não é assinado, então o Windows pode mostrar "O Windows protegeu o computador"

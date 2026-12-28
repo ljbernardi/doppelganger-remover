@@ -76,6 +76,8 @@ jobs:
           python3 tools/check-exe.py target/x86_64-pc-windows-gnu/release/doppel-remover.exe
 
       - name: Package
+        env:
+          TAG: v${{ steps.version.outputs.version }}
         run: |
           mkdir dist
           for system in windows linux; do
@@ -87,16 +89,16 @@ jobs:
           cp target/x86_64-unknown-linux-gnu/release/doppel-remover dist/doppel-remover-linux/
           cd dist
           test "$(doppel-remover-linux/doppel-remover --version)" = "doppel-remover ${{ steps.version.outputs.version }}"
-          zip -qr doppel-remover-windows.zip doppel-remover-windows
-          tar czf doppel-remover-linux.tar.gz doppel-remover-linux
-          sha256sum doppel-remover-windows.zip doppel-remover-linux.tar.gz | tee SHA256SUMS.txt
+          zip -qr "doppel-remover-windows_$TAG.zip" doppel-remover-windows
+          tar czf "doppel-remover-linux_$TAG.tar.gz" doppel-remover-linux
+          sha256sum ./*.zip ./*.tar.gz | sed 's# \./# #' | tee SHA256SUMS.txt
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: packages
           path: |
-            dist/doppel-remover-windows.zip
-            dist/doppel-remover-linux.tar.gz
+            dist/*.zip
+            dist/*.tar.gz
             dist/SHA256SUMS.txt
           if-no-files-found: error
 
@@ -121,7 +123,7 @@ jobs:
       - name: Open the .exe
         shell: pwsh
         run: |
-          Expand-Archive packages/doppel-remover-windows.zip -DestinationPath opened
+          Expand-Archive (Get-Item packages/*.zip) -DestinationPath opened
           $exe = Resolve-Path opened/doppel-remover-windows/doppel-remover.exe
           $log = Join-Path (Split-Path $exe) 'doppel-remover-error.txt'
           foreach ($options in @('--version'), @('docs')) {
