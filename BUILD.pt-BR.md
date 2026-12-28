@@ -116,6 +116,22 @@ arquivo:
 python3 tools/third-party-licenses.py > THIRD-PARTY-LICENSES.txt
 ```
 
+## Publicar uma versão
+
+O GitHub compila e publica as versões sozinho, com
+[esta automação](.github/workflows/release.yml):
+
+1. Mude `version` no `Cargo.toml` e rode `cargo build`, que atualiza o `Cargo.lock`.
+2. Em `.github/release-notes.md`, atualize a parte "What's new in X.Y.Z".
+3. Envie para a `main` e espere o sinal verde na página Actions. Nesse ponto o programa
+   foi testado e compilado, mas não publicado.
+4. Na página Actions, abra "Build and release", clique em "Run workflow", marque "Publish
+   the version in Cargo.toml" e confirme. Enviar uma tag como `v2.4.0` tem o mesmo efeito.
+
+A versão só sai se os testes passarem no Linux e no Windows, o `check-exe.py` aprovar o
+`.exe` e ele abrir no Windows sem cair. Uma versão que já existe não é alterada: para
+corrigir algo, publique uma nova.
+
 ## Problemas comuns
 
 - `linker 'link.exe' not found` (Windows): faltam as ferramentas de C++ do passo 1.

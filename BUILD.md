@@ -112,6 +112,22 @@ any copy you distribute. If you change the dependencies, regenerate the file:
 python3 tools/third-party-licenses.py > THIRD-PARTY-LICENSES.txt
 ```
 
+## Publishing a version
+
+GitHub builds and publishes the releases by itself, with
+[this workflow](.github/workflows/release.yml):
+
+1. Change `version` in `Cargo.toml` and run `cargo build`, which updates `Cargo.lock`.
+2. In `.github/release-notes.md`, update the "What's new in X.Y.Z" section.
+3. Push to `main` and wait for the green check on the Actions page. At this point the
+   program has been tested and built, but not published.
+4. On the Actions page, open "Build and release", click "Run workflow", check "Publish the
+   version in Cargo.toml" and confirm. Pushing a tag such as `v2.4.0` has the same effect.
+
+The release only comes out if the tests pass on Linux and Windows, `check-exe.py` accepts
+the `.exe` and it opens on Windows without crashing. A release that already exists is not
+changed: to fix something, publish a new version.
+
 ## Troubleshooting
 
 - `linker 'link.exe' not found` (Windows): the C++ tools from step 1 are missing.
