@@ -6,6 +6,8 @@
 
 #[cfg(not(windows))]
 mod sistema {
+    use crate::idioma::t;
+
     pub fn informar(texto: &str) {
         println!("{texto}");
     }
@@ -19,7 +21,11 @@ mod sistema {
         if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
             Ok(())
         } else {
-            Err("O modo --cli precisa ser aberto dentro de um terminal.".into())
+            Err(t(
+                "The --cli mode must be started inside a terminal.",
+                "O modo --cli precisa ser aberto dentro de um terminal.",
+            )
+            .into())
         }
     }
 }
@@ -33,6 +39,8 @@ mod sistema {
 
     use windows_sys::Win32::System::Console::*;
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+    use crate::idioma::tf;
 
     /// Texto no formato das funções do Windows: UTF-16 terminado em zero.
     fn largo(texto: &str) -> Vec<u16> {
@@ -107,7 +115,9 @@ mod sistema {
             unsafe { SetConsoleTitleW(titulo.as_ptr()) };
             Ok(())
         };
-        abrir().map_err(|erro| format!("Não foi possível abrir o terminal: {erro}"))
+        abrir().map_err(|erro| {
+            tf!("Could not open the terminal: {erro}", "Não foi possível abrir o terminal: {erro}")
+        })
     }
 }
 

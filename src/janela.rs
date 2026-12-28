@@ -11,6 +11,8 @@ use eframe::egui;
 use egui::{Align, Button, Checkbox, Color32, Key, Label, Layout, RichText, Sense};
 use egui_extras::{Column, TableBuilder};
 
+use crate::config::{Ajuste, Configuracoes};
+use crate::idioma::{t, tf, BIN};
 use crate::miniatura::{Imagem, Miniaturas, Previa};
 use crate::motor::Fica;
 use crate::sessao::{Linha, Marca, Sessao};
@@ -21,7 +23,7 @@ const ALTURA_LINHA: f32 = 24.0;
 /// Linhas com miniatura são mais altas.
 const ALTURA_IMAGEM: f32 = 48.0;
 
-pub fn abrir(pasta: Option<PathBuf>) -> Result<(), String> {
+pub fn abrir(pasta: Option<PathBuf>, config: Configuracoes) -> Result<(), String> {
     let icone = eframe::icon_data::from_png_bytes(include_bytes!("../recursos/icone.png"))
         .expect("ícone embutido no programa");
     let opcoes = eframe::NativeOptions {
@@ -46,14 +48,16 @@ pub fn abrir(pasta: Option<PathBuf>) -> Result<(), String> {
                 controles.inactive.bg_stroke = egui::Stroke::new(1.0, texto.gamma_multiply(0.5));
                 controles.noninteractive.fg_stroke.color = texto;
             });
-            Ok(Box::new(Janela::nova(pasta, &contexto.egui_ctx)))
+            Ok(Box::new(Janela::nova(pasta, config, &contexto.egui_ctx)))
         }),
     )
     .map_err(|erro| {
-        format!(
+        let comando = crate::COMANDO;
+        tf!(
+            "Could not open the window: {erro}\n\n\
+             The terminal mode does not depend on graphics: {comando} --cli",
             "Não foi possível abrir a janela: {erro}\n\n\
-             O modo terminal não depende de vídeo: {} --cli",
-            crate::COMANDO
+             O modo terminal não depende de vídeo: {comando} --cli"
         )
     })
 }
@@ -68,7 +72,9 @@ struct Janela {
     escolhendo: Option<Receiver<Option<PathBuf>>>,
     /// Pediram para fechar durante um trabalho; fecha quando ele parar.
     fechar_ao_terminar: bool,
+    /// Tema em uso. Se for diferente do configurado, é hora de trocar.
     tema: Tema,
+    configurando: bool,
     /// O sistema está no escuro? Vale quando o tema é automático.
     sistema_escuro: Option<bool>,
     /// Resposta da consulta ao sistema, feita em outra thread.
@@ -117,18 +123,19 @@ impl eframe::App for Janela {
 }
 
 impl Janela {
-    fn nova(pasta: Option<PathBuf>, ctx: &egui::Context) -> Janela {
-        let tema = tema::salvo();
+    fn nova(pasta: Option<PathBuf>, config: Configuracoes, ctx: &egui::Context) -> Janela {
+        let tema = config.tema;
         ctx.set_theme(preferencia(tema));
         let ao_carregar = ctx.clone();
         let mut janela = Janela {
-            sessao: Sessao::nova(pasta),
+            sessao: Sessao::nova(pasta, config),
             miniaturas: Miniaturas::novas(move || ao_carregar.request_repaint()),
             selecionada: None,
             rolar: false,
             escolhendo: None,
             fechar_ao_terminar: false,
             tema,
+            configurando: false,
             sistema_escuro: None,
             consultando_tema: None,
             visto: (false, None),
@@ -159,13 +166,12 @@ impl Janela {
         }
     }
 
-    fn escolher_tema(&mut self, ctx: &egui::Context, tema: Tema) {
-        self.tema = tema;
-        ctx.set_theme(preferencia(tema));
-        self.consultar_tema(ctx);
-        // Se não der para gravar, a escolha vale só até fechar.
-        if let Some(arquivo) = tema::arquivo() {
-            let _ = tema.gravar(&arquivo);
+    fn aplicar_tema(&mut self, ctx: &egui::Context) {
+        let escolhido = self.sessao.config.tema;
+        if self.tema != escolhido {
+            self.tema = escolhido;
+            ctx.set_theme(preferencia(escolhido));
+            self.consultar_tema(ctx);
         }
     }
 
@@ -175,20 +181,20 @@ impl Janela {
         let livre = !self.sessao.ocupada();
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.label("Pasta:");
+            ui.label(t("Folder:", "Pasta:"));
             // Da direita para a esquerda, para o campo ocupar o que sobrar.
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.add_enabled(!livre, Button::new("Cancelar")).clicked() {
+                if ui.add_enabled(!livre, Button::new(t("Cancel", "Cancelar"))).clicked() {
                     self.sessao.cancelar();
                 }
-                let mut procurar = ui.add_enabled(livre, Button::new("Procurar")).clicked();
+                let mut procurar = ui.add_enabled(livre, Button::new(t("Search", "Procurar"))).clicked();
                 let pode_escolher = livre && self.escolhendo.is_none();
-                if ui.add_enabled(pode_escolher, Button::new("Escolher…")).clicked() {
+                if ui.add_enabled(pode_escolher, Button::new(t("Browse…", "Escolher…"))).clicked() {
                     self.escolher_pasta(ui.ctx(), quadro);
                 }
                 let campo = egui::TextEdit::singleline(&mut self.sessao.pasta)
                     .desired_width(f32::INFINITY)
-                    .hint_text("Digite o caminho ou clique em Escolher");
+                    .hint_text(t("Type the path or click Browse", "Digite o caminho ou clique em Escolher"));
                 let campo = ui.add_enabled(livre, campo);
                 procurar |= campo.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                 if procurar {
@@ -200,26 +206,19 @@ impl Janela {
         ui.horizontal(|ui| {
             ui.add_enabled_ui(livre, |ui| {
                 let opcoes = &mut self.sessao.opcoes;
-                ui.checkbox(&mut opcoes.ocultos, "Incluir arquivos e pastas ocultos");
+                ui.checkbox(&mut opcoes.ocultos, t("Include hidden files and folders", "Incluir arquivos e pastas ocultos"));
                 ui.add_space(10.0);
-                ui.checkbox(&mut opcoes.vazios, "Incluir arquivos vazios (0 bytes)");
+                ui.checkbox(&mut opcoes.vazios, t("Include empty files (0 bytes)", "Incluir arquivos vazios (0 bytes)"));
                 ui.add_space(10.0);
-                ui.checkbox(&mut opcoes.pastas_vazias, "Procurar pastas vazias")
-                    .on_hover_text("Pastas sem nenhum arquivo, nem nas subpastas.");
+                ui.checkbox(&mut opcoes.pastas_vazias, t("Find empty folders", "Procurar pastas vazias"))
+                    .on_hover_text(t(
+                        "Folders with no files at all, not even in subfolders.",
+                        "Pastas sem nenhum arquivo, nem nas subpastas.",
+                    ));
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let mut escolha = self.tema;
-                egui::ComboBox::from_id_salt("tema").selected_text(escolha.nome()).width(96.0).show_ui(
-                    ui,
-                    |ui| {
-                        for tema in Tema::TODOS {
-                            ui.selectable_value(&mut escolha, tema, tema.nome());
-                        }
-                    },
-                );
-                ui.label("Tema:");
-                if escolha != self.tema {
-                    self.escolher_tema(ui.ctx(), escolha);
+                if ui.button(t("Settings", "Configurações")).clicked() {
+                    self.configurando = true;
                 }
             });
         });
@@ -241,7 +240,7 @@ impl Janela {
                         }
                     }
                 } else if !self.sessao.avisos.is_empty() {
-                    let texto = format!("Avisos ({})", self.sessao.avisos.len());
+                    let texto = tf!("Warnings ({})", "Avisos ({})", self.sessao.avisos.len());
                     if ui.button(texto).clicked() {
                         self.sessao.mostrar_avisos = true;
                     }
@@ -260,30 +259,39 @@ impl Janela {
         }
         ui.horizontal(|ui| {
             let ativo = livre && !self.sessao.grupos.is_empty();
-            ui.label("Selecionar todos, menos:");
+            ui.label(t("Select all except:", "Selecionar todos, menos:"));
             let antigo = ui
-                .add_enabled(ativo, Button::new("o mais antigo"))
-                .on_hover_text("Em todos os grupos, fica desmarcado o de data mais antiga, seja qual for o nome.");
+                .add_enabled(ativo, Button::new(t("the oldest", "o mais antigo")))
+                .on_hover_text(t(
+                    "In every group, the file with the oldest date is left out, whatever its name.",
+                    "Em todos os grupos, fica desmarcado o de data mais antiga, seja qual for o nome.",
+                ));
             if antigo.clicked() {
                 self.sessao.marcar_todos(Fica::MaisAntigo);
             }
             let original = ui
-                .add_enabled(ativo, Button::new("o original"))
-                .on_hover_text("Em todos os grupos, fica desmarcado o de nome sem marca de cópia. Se o nome não decidir, o mais antigo.");
+                .add_enabled(ativo, Button::new(t("the original", "o original")))
+                .on_hover_text(t(
+                    "In every group, the file whose name has no copy mark is left out. If the names \
+                     do not decide, the oldest.",
+                    "Em todos os grupos, fica desmarcado o de nome sem marca de cópia. Se o nome não \
+                     decidir, o mais antigo.",
+                ));
             if original.clicked() {
                 self.sessao.marcar_todos(Fica::Original);
             }
             ui.add_space(8.0);
             let marcado = self.sessao.resumo_dos_marcados();
             let algo = livre && marcado.is_some();
-            if ui.add_enabled(algo, Button::new("Desmarcar todos")).clicked() {
+            if ui.add_enabled(algo, Button::new(t("Clear all", "Desmarcar todos"))).clicked() {
                 self.sessao.desmarcar_todos();
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let botao = match marcado {
-                    None => Button::new("Apagar marcados"),
+                    None => Button::new(t("Delete selected", "Apagar marcados")),
                     Some(resumo) => {
-                        let texto = RichText::new(format!("Apagar {resumo}")).color(Color32::WHITE);
+                        let texto = tf!("Delete {resumo}", "Apagar {resumo}");
+                        let texto = RichText::new(texto).color(Color32::WHITE);
                         Button::new(texto).fill(VERMELHO_BOTAO)
                     }
                 };
@@ -291,7 +299,10 @@ impl Janela {
                     self.sessao.pedir_exclusao();
                 }
                 ui.add_space(8.0);
-                let caixa = Checkbox::new(&mut self.sessao.lixeira, "Mandar para a Lixeira");
+                let caixa = Checkbox::new(
+                    &mut self.sessao.lixeira,
+                    tf!("Move to the {BIN}", "Mandar para a Lixeira"),
+                );
                 ui.add_enabled(livre, caixa);
             });
         });
@@ -303,12 +314,16 @@ impl Janela {
     fn caixa_das_pastas(&mut self, ui: &mut egui::Ui) {
         let total = self.sessao.pastas_vazias.len();
         if total == 0 {
-            ui.add_enabled(false, Checkbox::new(&mut false, "Nenhuma pasta vazia encontrada"));
+            ui.add_enabled(false, Checkbox::new(&mut false, t("No empty folders found", "Nenhuma pasta vazia encontrada")));
             return;
         }
         let marca = self.sessao.marca(Linha::Pastas);
         let mut cheia = marca == Marca::Cheia;
-        let texto = format!("Marcar todas as pastas vazias ({})", milhar(total as u64));
+        let texto = tf!(
+            "Select all empty folders ({})",
+            "Marcar todas as pastas vazias ({})",
+            milhar(total as u64)
+        );
         let caixa = Checkbox::new(&mut cheia, texto).indeterminate(marca == Marca::Parcial);
         if ui.add(caixa).clicked() {
             self.sessao.alternar(Linha::Pastas);
@@ -346,7 +361,15 @@ impl Janela {
             }
         }
         let tabela = tabela.header(ALTURA_LINHA, |mut cabecalho| {
-            for titulo in ["Arquivo", "Pasta", "", "Tamanho", "Modificado", "Criado", "Observação"] {
+            for titulo in [
+                t("File", "Arquivo"),
+                t("Folder", "Pasta"),
+                "",
+                t("Size", "Tamanho"),
+                t("Modified", "Modificado"),
+                t("Created", "Criado"),
+                t("Note", "Observação"),
+            ] {
                 cabecalho.col(|ui| {
                     ui.strong(titulo);
                 });
@@ -412,8 +435,8 @@ impl Janela {
                             ui.add(Label::new(pintar(pasta.pasta())).truncate());
                         });
                         desenho.col(|ui| {
-                            let dica = "Abrir no gerenciador de arquivos";
-                            if ui.link("Abrir").on_hover_text(dica).clicked() {
+                            let dica = t("Open in the file manager", "Abrir no gerenciador de arquivos");
+                            if ui.link(t("Open", "Abrir")).on_hover_text(dica).clicked() {
                                 abrir = Some(linha);
                             }
                         });
@@ -434,11 +457,16 @@ impl Janela {
                             if caixa(ui) {
                                 alternar = Some(linha);
                             }
-                            let quantos = format!("{} arquivos iguais", sessao.grupos[g].arquivos.len());
+                            let quantos = tf!(
+                                "{} identical files",
+                                "{} arquivos iguais",
+                                sessao.grupos[g].arquivos.len()
+                            );
                             ui.add(Label::new(RichText::new(quantos).strong()).truncate());
                         });
                         desenho.col(|ui| {
-                            let espaco = format!("{} a liberar", tamanho(sessao.grupos[g].desperdicio()));
+                            let espaco = tamanho(sessao.grupos[g].desperdicio());
+                            let espaco = tf!("{espaco} to free", "{espaco} a liberar");
                             ui.add(Label::new(RichText::new(espaco).strong()).truncate());
                         });
                         for _ in 0..5 {
@@ -463,8 +491,8 @@ impl Janela {
                             ui.add(Label::new(pintar(arquivo.pasta())).truncate());
                         });
                         desenho.col(|ui| {
-                            let dica = "Abrir no programa padrão do sistema";
-                            if ui.link("Abrir").on_hover_text(dica).clicked() {
+                            let dica = t("Open in the default program", "Abrir no programa padrão do sistema");
+                            if ui.link(t("Open", "Abrir")).on_hover_text(dica).clicked() {
                                 abrir = Some(linha);
                             }
                         });
@@ -516,10 +544,10 @@ impl Janela {
                 ui.label(RichText::new(texto).size(14.0));
                 ui.add_space(12.0);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.button("   Não   ").clicked() {
+                    if ui.button(t("   No   ", "   Não   ")).clicked() {
                         resposta = Some(false);
                     }
-                    if ui.button("   Sim   ").clicked() {
+                    if ui.button(t("   Yes   ", "   Sim   ")).clicked() {
                         resposta = Some(true);
                     }
                 });
@@ -536,7 +564,10 @@ impl Janela {
             let mut fechar = false;
             let modal = egui::Modal::new(egui::Id::unique("avisos")).show(ctx, |ui| {
                 ui.set_width(680.0);
-                ui.strong("Estes itens não foram verificados ou não foram apagados:");
+                ui.strong(t(
+                    "These items were not checked or not deleted:",
+                    "Estes itens não foram verificados ou não foram apagados:",
+                ));
                 ui.add_space(6.0);
                 let altura = 40.0;
                 egui::ScrollArea::vertical().max_height(320.0).auto_shrink([false, true]).show_rows(
@@ -556,17 +587,69 @@ impl Janela {
                     },
                 );
                 ui.add_space(8.0);
-                fechar = ui.button("Fechar").clicked();
+                fechar = ui.button(t("Close", "Fechar")).clicked();
             });
             if fechar || modal.should_close() {
                 self.sessao.mostrar_avisos = false;
             }
+        } else if self.configurando {
+            self.configuracoes(ctx);
+        }
+    }
+
+    /// Menu de configurações. Cada item de [`Ajuste`] vira uma linha, então uma
+    /// opção nova aparece aqui sem mudar o desenho.
+    fn configuracoes(&mut self, ctx: &egui::Context) {
+        let mut mudanca = None;
+        let mut fechar = false;
+        let modal = egui::Modal::new(egui::Id::unique("configuracoes")).show(ctx, |ui| {
+            ui.set_width(400.0);
+            ui.heading(t("Settings", "Configurações"));
+            ui.add_space(10.0);
+            egui::Grid::new("ajustes").num_columns(2).spacing([24.0, 10.0]).show(ui, |ui| {
+                for ajuste in Ajuste::TODOS {
+                    ui.label(ajuste.titulo());
+                    let (opcoes, atual) = (ajuste.opcoes(), self.sessao.config.escolhida(ajuste));
+                    egui::ComboBox::from_id_salt(ajuste as usize)
+                        .selected_text(opcoes[atual])
+                        .width(200.0)
+                        .show_ui(ui, |ui| {
+                            for (i, nome) in opcoes.iter().enumerate() {
+                                if ui.selectable_label(i == atual, *nome).clicked() && i != atual {
+                                    mudanca = Some((ajuste, i));
+                                }
+                            }
+                        });
+                    ui.end_row();
+                }
+            });
+            ui.add_space(10.0);
+            ui.separator();
+            ui.label(format!("{} {}", crate::NOME, env!("CARGO_PKG_VERSION")));
+            ui.horizontal(|ui| {
+                ui.label(t("Author:", "Autor:"));
+                if ui.link(crate::AUTOR).on_hover_text(crate::SITE_DO_AUTOR).clicked() {
+                    self.sessao.abrir_site_do_autor();
+                }
+            });
+            ui.label(t("MIT License", "Licença MIT"));
+            ui.add_space(8.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                fechar = ui.button(t("Close", "Fechar")).clicked();
+            });
+        });
+        if let Some((ajuste, opcao)) = mudanca {
+            self.sessao.configurar(ajuste, opcao);
+            self.aplicar_tema(ctx);
+        }
+        if fechar || modal.should_close() {
+            self.configurando = false;
         }
     }
 
     /// Abre a caixa do sistema em outra thread, para a janela não travar.
     fn escolher_pasta(&mut self, ctx: &egui::Context, quadro: &eframe::Frame) {
-        let mut caixa = rfd::FileDialog::new().set_title("Pasta onde procurar").set_parent(quadro);
+        let mut caixa = rfd::FileDialog::new().set_title(t("Folder to search", "Pasta onde procurar")).set_parent(quadro);
         let atual = self.sessao.caminho();
         if atual.is_dir() {
             caixa = caixa.set_directory(atual);
@@ -597,7 +680,7 @@ impl Janela {
     /// Setas andam na lista e espaço marca, quando não há outro controle ativo.
     fn teclado(&mut self, ctx: &egui::Context) {
         let ocupado = ctx.memory(|m| m.focused().is_some());
-        if ocupado || self.sessao.pergunta.is_some() || self.sessao.mostrar_avisos {
+        if ocupado || self.sessao.pergunta.is_some() || self.sessao.mostrar_avisos || self.configurando {
             return;
         }
         let linhas = self.sessao.linhas();
@@ -681,7 +764,7 @@ fn mostrar_miniatura(ui: &mut egui::Ui, previa: Previa<egui::TextureHandle>) {
         Previa::Falhou => {
             let (fonte, cor) = (egui::FontId::proportional(18.0), ui.visuals().weak_text_color());
             ui.painter().text(area.center(), egui::Align2::CENTER_CENTER, "?", fonte, cor);
-            resposta.on_hover_text("Não foi possível mostrar esta imagem");
+            resposta.on_hover_text(t("Could not show this image", "Não foi possível mostrar esta imagem"));
         }
     }
 }

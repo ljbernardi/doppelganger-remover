@@ -20,7 +20,9 @@ use ratatui::text::{Line, Text};
 use ratatui::widgets::{Block, Clear, Paragraph, Widget, Wrap};
 use ratatui::{DefaultTerminal, Frame};
 
+use crate::config::{Ajuste, Configuracoes};
 use crate::console;
+use crate::idioma::{t, tf, BIN};
 use crate::miniatura::{Imagem, Miniaturas, Previa};
 use crate::motor::Fica;
 use crate::sessao::{Linha, Marca, Sessao};
@@ -37,7 +39,29 @@ const LINK: Style = Style::new().fg(Color::LightCyan).add_modifier(Modifier::UND
 const FRACO: Style = Style::new().fg(Color::DarkGray);
 const NORMAL: Style = Style::new();
 
-const AJUDA: &str = "\
+const AJUDA_EN: &str = "\
+Arrows, PgUp, PgDn, Home, End  move in the list
+Space                          select or clear
+Enter                          expand or collapse the group
+o                              open the file or folder
+v                              view the image
+
+F3  t     select all except the oldest in each group
+F4  g     select all except the original in each group
+F7  m     select all empty folders, if they were searched for
+F6  n     clear all            F8  l     use the recycle bin or not
+F9  Del   delete the selected
+
+F2  p     choose the folder    F5  r     search
+h         include hidden       z         include empty files
+e         find empty folders   a         see the warnings
+c         settings (language)
+Esc       cancel the work      F10 q     quit
+
+Mouse: click the box [ ] to select, + or - to expand and collapse
+the group, [open] and the buttons. The wheel scrolls the list.";
+
+const AJUDA_PT: &str = "\
 Setas, PgUp, PgDn, Home, End   andar na lista
 Espaço                         marcar ou desmarcar
 Enter                          abrir ou fechar o grupo
@@ -53,11 +77,11 @@ F9  Del   apagar os marcados
 F2  p     escolher a pasta     F5  r     procurar
 h         incluir ocultos      z         incluir arquivos vazios
 e         buscar pastas vazias a         ver avisos
+c         configurações (idioma)
 Esc       cancelar o trabalho  F10 q     sair
 
 Mouse: clique na caixa [ ] para marcar, no + ou - para abrir e
-fechar o grupo, em [abrir] e nos botões do rodapé. A roda
-do mouse rola a lista.";
+fechar o grupo, [abrir] e nos botões. A roda rola a lista.";
 
 #[derive(Clone, Debug, PartialEq)]
 enum Acao {
@@ -72,6 +96,10 @@ enum Acao {
     Lixeira,
     Apagar,
     Avisos,
+    Configurar,
+    /// Passa um item das configurações para a opção seguinte.
+    Ajustar(usize),
+    SiteDoAutor,
     Sair,
     /// Marca a caixa de uma linha da lista.
     Caixa(usize),
@@ -99,6 +127,8 @@ enum Dialogo {
     /// Prévia da imagem selecionada.
     Imagem,
     Avisos { topo: usize },
+    /// Menu de configurações, com o item selecionado.
+    Configuracoes { escolhido: usize },
     Seletor(Seletor),
 }
 
@@ -129,26 +159,26 @@ struct Tela {
     sair: bool,
 }
 
-pub fn abrir(pasta: Option<PathBuf>) -> Result<(), String> {
+pub fn abrir(pasta: Option<PathBuf>, config: Configuracoes) -> Result<(), String> {
     console::preparar_terminal()?;
     // try_init também garante que o terminal volte ao normal se o programa cair.
-    let mut terminal = ratatui::try_init().map_err(|e| format!("Terminal não suportado: {e}"))?;
+    let mut terminal = ratatui::try_init().map_err(|e| tf!("Unsupported terminal: {e}", "Terminal não suportado: {e}"))?;
     if cfg!(windows) {
         // A janela é do programa; no Linux o título é do terminal da pessoa.
         let _ = execute!(std::io::stdout(), SetTitle(crate::NOME));
     }
     let mouse = execute!(std::io::stdout(), EnableMouseCapture);
-    let resultado = mouse.and_then(|()| Tela::nova(pasta).rodar(&mut terminal));
+    let resultado = mouse.and_then(|()| Tela::nova(pasta, config).rodar(&mut terminal));
     let _ = execute!(std::io::stdout(), DisableMouseCapture);
     ratatui::restore();
-    resultado.map_err(|e| format!("Erro no terminal: {e}"))
+    resultado.map_err(|e| tf!("Terminal error: {e}", "Erro no terminal: {e}"))
 }
 
 impl Tela {
-    fn nova(pasta: Option<PathBuf>) -> Tela {
+    fn nova(pasta: Option<PathBuf>, config: Configuracoes) -> Tela {
         let sem_pasta = pasta.is_none();
         let mut tela = Tela {
-            sessao: Sessao::nova(pasta),
+            sessao: Sessao::nova(pasta, config),
             // Não precisa avisar: rodar() acorda sozinho enquanto carrega.
             miniaturas: Miniaturas::novas(|| {}),
             escolhida: 0,
@@ -212,7 +242,7 @@ impl Tela {
             self.executar(Acao::Sair);
         } else if self.sessao.pergunta.is_some() {
             match tecla.code {
-                KeyCode::Char('s' | 'S') => self.executar(Acao::Responder(true)),
+                KeyCode::Char(letra) if letra.eq_ignore_ascii_case(&letra_do_sim()) => self.executar(Acao::Responder(true)),
                 KeyCode::Char('n' | 'N') | KeyCode::Esc => self.executar(Acao::Responder(false)),
                 KeyCode::Left | KeyCode::Right | KeyCode::Tab | KeyCode::BackTab => {
                     self.sim = !self.sim;
@@ -254,6 +284,7 @@ impl Tela {
             KeyCode::Char('z') => Acao::Vazios,
             KeyCode::Char('e') => Acao::PastasVazias,
             KeyCode::F(7) | KeyCode::Char('m') => Acao::MarcarPastas,
+            KeyCode::Char('c') => Acao::Configurar,
             KeyCode::Char('a') => Acao::Avisos,
             _ => return,
         };
@@ -271,6 +302,17 @@ impl Tela {
                 KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => self.dialogo = None,
                 _ => {}
             },
+            Some(Dialogo::Configuracoes { escolhido }) => {
+                let item = *escolhido;
+                match tecla.code {
+                    KeyCode::Up => *escolhido = item.saturating_sub(1),
+                    KeyCode::Down => *escolhido = (item + 1).min(Ajuste::TODOS.len() - 1),
+                    KeyCode::Left => self.ajustar(item, -1),
+                    KeyCode::Right | KeyCode::Enter | KeyCode::Char(' ') => self.ajustar(item, 1),
+                    KeyCode::Esc | KeyCode::Char('q' | 'c') => self.dialogo = None,
+                    _ => {}
+                }
+            }
             Some(Dialogo::Seletor(seletor)) => match tecla.code {
                 KeyCode::Esc => self.dialogo = None,
                 KeyCode::F(5) => self.executar(Acao::Usar),
@@ -364,7 +406,7 @@ impl Tela {
                     s.escolhida = Some(atual.saturating_add_signed(passo).min(s.pastas.len() - 1));
                 }
             }
-            Some(Dialogo::Ajuda | Dialogo::Imagem) => {}
+            Some(Dialogo::Ajuda | Dialogo::Imagem | Dialogo::Configuracoes { .. }) => {}
         }
     }
 
@@ -391,6 +433,14 @@ impl Tela {
             Acao::Avisos if !self.sessao.avisos.is_empty() => {
                 self.dialogo = Some(Dialogo::Avisos { topo: 0 });
             }
+            Acao::Configurar => self.dialogo = Some(Dialogo::Configuracoes { escolhido: 0 }),
+            Acao::Ajustar(i) => {
+                if let Some(Dialogo::Configuracoes { escolhido }) = &mut self.dialogo {
+                    *escolhido = i;
+                }
+                self.ajustar(i, 1);
+            }
+            Acao::SiteDoAutor => self.sessao.abrir_site_do_autor(),
             Acao::Linha(i) => self.escolhida = i,
             Acao::Abrir(i) => {
                 self.escolhida = i;
@@ -403,7 +453,7 @@ impl Tela {
                 if self.imagem_escolhida().is_some() {
                     self.dialogo = Some(Dialogo::Imagem);
                 } else {
-                    self.sessao.situacao = "A linha selecionada não é uma imagem.".into();
+                    self.sessao.situacao = t("The selected row is not an image.", "A linha selecionada não é uma imagem.").into();
                 }
             }
             Acao::Dobrar(i) if livre => {
@@ -418,9 +468,17 @@ impl Tela {
                 if !self.sessao.pastas_vazias.is_empty() {
                     self.sessao.alternar(Linha::Pastas);
                 } else if self.sessao.buscou_pastas {
-                    self.sessao.situacao = "A busca não encontrou pastas vazias.".into();
+                    self.sessao.situacao = t(
+                        "The search found no empty folders.",
+                        "A busca não encontrou pastas vazias.",
+                    )
+                    .into();
                 } else {
-                    self.sessao.situacao = "Ligue Pastas vazias (e) e procure de novo (F5).".into();
+                    self.sessao.situacao = t(
+                        "Turn on Empty folders (e) and search again (F5).",
+                        "Ligue Pastas vazias (e) e procure de novo (F5).",
+                    )
+                    .into();
                 }
             }
             Acao::Caixa(i) if livre => {
@@ -454,7 +512,7 @@ impl Tela {
                 self.sim = false;
                 self.sessao.pedir_exclusao();
                 if self.sessao.pergunta.is_none() {
-                    self.sessao.situacao = "Nada marcado.".into();
+                    self.sessao.situacao = t("Nothing selected.", "Nada marcado.").into();
                 }
             }
             Acao::Responder(sim) => {
@@ -478,8 +536,20 @@ impl Tela {
         }
     }
 
+    /// Troca a opção de um item das configurações, dando a volta no fim.
+    fn ajustar(&mut self, item: usize, passo: isize) {
+        let ajuste = Ajuste::TODOS[item];
+        let atual = self.sessao.config.escolhida(ajuste) as isize;
+        let total = ajuste.opcoes().len() as isize;
+        self.sessao.configurar(ajuste, (atual + passo).rem_euclid(total) as usize);
+    }
+
     fn avisar_nova_busca(&mut self) {
-        self.sessao.situacao = "A opção vale na próxima busca (F5).".into();
+        self.sessao.situacao = t(
+            "The option applies to the next search (F5).",
+            "A opção vale na próxima busca (F5).",
+        )
+        .into();
     }
 
     fn abrir_seletor(&mut self) {
@@ -514,7 +584,7 @@ impl Tela {
         let tela = quadro.buffer_mut();
         self.alvos.clear();
         if area.width < 40 || area.height < 10 {
-            tela.set_stringn(0, 0, "Aumente o terminal.", area.width.into(), NORMAL);
+            tela.set_stringn(0, 0, t("Make the terminal bigger.", "Aumente o terminal."), area.width.into(), NORMAL);
             return;
         }
         let faixa = |y| Rect::new(0, y, area.width, 1);
@@ -558,47 +628,61 @@ impl Tela {
     }
 
     fn desenhar_topo(&mut self, tela: &mut Buffer, largura: u16) {
-        let pasta = if self.sessao.pasta.is_empty() { "(nenhuma)" } else { &self.sessao.pasta };
-        let texto = format!("Pasta: {pasta}");
+        let pasta = if self.sessao.pasta.is_empty() { t("(none)", "(nenhuma)") } else { &self.sessao.pasta };
+        let texto = tf!("Folder: {pasta}", "Pasta: {pasta}");
         self.botao(tela, 1, 0, &texto, NORMAL.add_modifier(Modifier::BOLD), Acao::Pasta);
+        // No canto direito, por cima do caminho se ele for longo.
+        let ajustes = t(" Settings (c)", " Configurações (c)");
+        let x = largura - Line::from(ajustes).width() as u16;
+        self.botao(tela, x, 0, ajustes, NORMAL, Acao::Configurar);
 
         let caixa = |ligada| if ligada { "[x]" } else { "[ ]" };
         // Em 80 colunas os nomes encurtam para o botão Avisos caber.
         let largo = largura >= 110;
-        let (pastas, folga) = if largo { ("Pastas vazias", 3) } else { ("Pastas", 2) };
+        let (pastas, folga) = if largo { (t("Empty folders", "Pastas vazias"), 3) } else { (t("Folders", "Pastas"), 2) };
+        let (ocultos, vazios) = (t("Hidden", "Ocultos"), t("0 bytes", "Vazios"));
+        let lixeira = t(BIN, "Lixeira");
         let marcadas = self.sessao.opcoes;
         let cor_da_lixeira = if self.sessao.lixeira { NORMAL } else { MARCADO };
         let opcoes = [
-            (format!("{} Ocultos (h)", caixa(marcadas.ocultos)), NORMAL, Acao::Ocultos),
-            (format!("{} Vazios (z)", caixa(marcadas.vazios)), NORMAL, Acao::Vazios),
+            (format!("{} {ocultos} (h)", caixa(marcadas.ocultos)), NORMAL, Acao::Ocultos),
+            (format!("{} {vazios} (z)", caixa(marcadas.vazios)), NORMAL, Acao::Vazios),
             (format!("{} {pastas} (e)", caixa(marcadas.pastas_vazias)), NORMAL, Acao::PastasVazias),
-            (format!("{} Lixeira (F8)", caixa(self.sessao.lixeira)), cor_da_lixeira, Acao::Lixeira),
+            (format!("{} {lixeira} (F8)", caixa(self.sessao.lixeira)), cor_da_lixeira, Acao::Lixeira),
         ];
         let mut x = 1;
         for (texto, estilo, acao) in opcoes {
             x = self.botao(tela, x, 1, &texto, estilo, acao) + folga;
         }
         if !self.sessao.lixeira && largo {
-            let aviso = "apaga de vez!";
+            let aviso = t("no undo!", "apaga de vez!");
             tela.set_stringn(x, 1, aviso, largura.saturating_sub(x).into(), MARCADO);
             x += aviso.len() as u16 + 3;
         }
         if !self.sessao.avisos.is_empty() {
-            let texto = format!("Avisos ({})", self.sessao.avisos.len());
+            let texto = tf!("Warnings ({})", "Avisos ({})", self.sessao.avisos.len());
             self.botao(tela, x, 1, &texto, GRUPO, Acao::Avisos);
         }
     }
 
     fn desenhar_lista(&mut self, tela: &mut Buffer, area: Rect) {
         // A última coluna é da barra de rolagem.
-        // "[abrir]" ocupa 8, se couber.
+        // "[open]" ou "[abrir]" ocupam até 8, se couberem.
         let link = if area.width >= 60 { 8 } else { 0 };
         let colunas = Colunas::para(area.width - 1 - link);
         tela.set_style(Rect { height: 1, ..area }, CABECALHO);
         colunas.escrever(
             tela,
             area.y,
-            &["      Arquivo", "Pasta", "Tamanho", "Modificado", "Criado", "Observação"].map(String::from),
+            &[
+                t("      File", "      Arquivo"),
+                t("Folder", "Pasta"),
+                t("Size", "Tamanho"),
+                t("Modified", "Modificado"),
+                t("Created", "Criado"),
+                t("Note", "Observação"),
+            ]
+            .map(String::from),
             CABECALHO,
             CABECALHO,
         );
@@ -647,7 +731,7 @@ impl Tela {
                     colunas.escrever(tela, y, &campos, estilo, if selecionada { SELECAO } else { MANTER });
                     if link > 0 {
                         let estilo = if selecionada { SELECAO } else { LINK };
-                        self.botao(tela, corpo.right() - link, y, "[abrir]", estilo, Acao::Abrir(i));
+                        self.botao(tela, corpo.right() - link, y, t("[open]", "[abrir]"), estilo, Acao::Abrir(i));
                     }
                     self.alvos.push((Rect::new(2, y, 3, 1), Acao::Caixa(i)));
                 }
@@ -715,11 +799,14 @@ impl Tela {
         let imagem = match self.miniaturas.obter(&caminho) {
             Previa::Pronta(imagem) => imagem,
             Previa::Carregando => {
-                tela.set_stringn(area.x, area.y, "Carregando…", area.width.into(), FRACO);
+                tela.set_stringn(area.x, area.y, t("Loading…", "Carregando…"), area.width.into(), FRACO);
                 return;
             }
             Previa::Falhou => {
-                let texto = "Não foi possível mostrar esta imagem.";
+                let texto = t(
+                    "Could not show this image.",
+                    "Não foi possível mostrar esta imagem.",
+                );
                 Paragraph::new(texto).style(FRACO).wrap(Wrap { trim: true }).render(area, tela);
                 return;
             }
@@ -761,7 +848,7 @@ impl Tela {
             tela.set_stringn(1, area.y, &self.sessao.situacao, largura, NORMAL);
             return;
         };
-        let texto = format!("{texto} (Esc cancela)");
+        let texto = tf!("{texto} (Esc cancels)", "{texto} (Esc cancela)");
         let mut x = 1;
         if let Some(fracao) = fracao {
             // Medidor do htop: [|||||     40%]
@@ -781,17 +868,17 @@ impl Tela {
         let largo = area.width >= 100;
         let nome = |curto, longo| if largo { longo } else { curto };
         let mut botoes = vec![
-            ("F1", "Ajuda", Acao::Ajuda),
-            ("F2", "Pasta", Acao::Pasta),
-            ("F3", nome("Fica antigo", "Todos menos o antigo"), Acao::MarcarTodos(Fica::MaisAntigo)),
-            ("F4", nome("Fica original", "Todos menos o original"), Acao::MarcarTodos(Fica::Original)),
-            ("F5", nome("Busca", "Buscar"), Acao::Procurar),
-            ("F6", "Nenhum", Acao::DesmarcarTodos),
-            ("F9", "Apagar", Acao::Apagar),
-            ("F10", "Sair", Acao::Sair),
+            ("F1", t("Help", "Ajuda"), Acao::Ajuda),
+            ("F2", t("Folder", "Pasta"), Acao::Pasta),
+            ("F3", nome(t("Keep oldest", "Fica antigo"), t("All but oldest", "Todos menos o antigo")), Acao::MarcarTodos(Fica::MaisAntigo)),
+            ("F4", nome(t("Keep orig.", "Fica original"), t("All but original", "Todos menos o original")), Acao::MarcarTodos(Fica::Original)),
+            ("F5", nome(t("Search", "Busca"), t("Search", "Buscar")), Acao::Procurar),
+            ("F6", t("None", "Nenhum"), Acao::DesmarcarTodos),
+            ("F9", t("Delete", "Apagar"), Acao::Apagar),
+            ("F10", t("Quit", "Sair"), Acao::Sair),
         ];
         if self.sessao.buscou_pastas {
-            botoes.insert(6, ("F7", nome("Vazias", "Todas as vazias"), Acao::MarcarPastas));
+            botoes.insert(6, ("F7", nome(t("Empty", "Vazias"), t("All empty", "Todas as vazias")), Acao::MarcarPastas));
         }
         let folga = if largo { " " } else { "" };
         let mut x = 0;
@@ -820,13 +907,13 @@ impl Tela {
         // Altura aproximada: cada parágrafo quebrado na largura, com folga.
         let linhas: usize =
             pergunta.texto.lines().map(|l| l.chars().count() / (usize::from(largura) - 8) + 1).sum();
-        let dentro = caixa(tela, area, largura, linhas as u16 + 4, "Confirmação");
+        let dentro = caixa(tela, area, largura, linhas as u16 + 4, t("Confirm", "Confirmação"));
         texto.render(Rect { height: dentro.height.saturating_sub(2), ..dentro }, tela);
         let y = dentro.bottom().saturating_sub(1);
         let estilo = |ativo| if ativo { SELECAO } else { NORMAL.add_modifier(Modifier::BOLD) };
         let meio = dentro.x + dentro.width / 2;
-        self.botao(tela, meio - 11, y, "[  Não  ]", estilo(!self.sim), Acao::Responder(false));
-        self.botao(tela, meio + 2, y, "[  Sim  ]", estilo(self.sim), Acao::Responder(true));
+        self.botao(tela, meio - 11, y, t("[  No  ]", "[  Não  ]"), estilo(!self.sim), Acao::Responder(false));
+        self.botao(tela, meio + 2, y, t("[  Yes  ]", "[  Sim  ]"), estilo(self.sim), Acao::Responder(true));
     }
 
     fn desenhar_dialogo(&mut self, tela: &mut Buffer, area: Rect) {
@@ -834,13 +921,13 @@ impl Tela {
         let Some(mut dialogo) = self.dialogo.take() else { return };
         match &mut dialogo {
             Dialogo::Ajuda => {
-                let dentro = caixa(tela, area, 68, 24, &format!("{} - Ajuda", crate::NOME));
-                Paragraph::new(AJUDA).wrap(Wrap { trim: false }).render(dentro, tela);
+                let dentro = caixa(tela, area, 68, 24, &tf!("{} - Help", "{} - Ajuda", crate::NOME));
+                Paragraph::new(t(AJUDA_EN, AJUDA_PT)).wrap(Wrap { trim: false }).render(dentro, tela);
                 self.alvos.push((area, Acao::Fechar)); // clique em qualquer lugar
             }
             Dialogo::Imagem => {
                 let (largura, altura) = (area.width.min(100), area.height - 2);
-                let dentro = caixa(tela, area, largura, altura, "Imagem (qualquer tecla fecha)");
+                let dentro = caixa(tela, area, largura, altura, t("Image (any key closes)", "Imagem (qualquer tecla fecha)"));
                 self.desenhar_imagem(tela, dentro);
                 self.alvos.push((area, Acao::Fechar));
             }
@@ -848,22 +935,66 @@ impl Tela {
                 let avisos = &self.sessao.avisos;
                 let altura = (avisos.len() as u16).saturating_mul(2).saturating_add(4);
                 let altura = altura.min(area.height - 2);
-                let dentro = caixa(tela, area, area.width - 4, altura, "Não verificados ou não apagados");
+                let dentro = caixa(tela, area, area.width - 4, altura, t(
+                    "Not checked or not deleted",
+                    "Não verificados ou não apagados",
+                ));
                 let mut texto = Text::default();
                 for (caminho, motivo) in avisos.iter().skip(*topo).take(area.height.into()) {
                     texto.push_line(Line::from(caminho.to_string_lossy().into_owned()));
                     texto.push_line(Line::styled(format!("   {motivo}"), GRUPO));
                 }
                 Paragraph::new(texto).render(Rect { height: dentro.height - 1, ..dentro }, tela);
-                self.botao(tela, dentro.x, dentro.bottom() - 1, "[ Fechar ]", SELECAO, Acao::Fechar);
+                self.botao(tela, dentro.x, dentro.bottom() - 1, t("[ Close ]", "[ Fechar ]"), SELECAO, Acao::Fechar);
+            }
+            Dialogo::Configuracoes { escolhido } => {
+                self.desenhar_configuracoes(tela, area, *escolhido);
             }
             Dialogo::Seletor(seletor) => self.desenhar_seletor(tela, area, seletor),
         }
         self.dialogo = Some(dialogo);
     }
 
+    fn desenhar_configuracoes(&mut self, tela: &mut Buffer, area: Rect, escolhido: usize) {
+        let altura = Ajuste::TODOS.len() as u16 + 8;
+        let dentro = caixa(tela, area, 60, altura, t("Settings", "Configurações"));
+        let largura = usize::from(dentro.width);
+        let mut y = dentro.y;
+        // Em terminais baixos, o que não couber fica de fora.
+        let fim = dentro.bottom().saturating_sub(1);
+        for (i, ajuste) in Ajuste::TODOS.into_iter().enumerate() {
+            if y >= fim {
+                break;
+            }
+            let opcao = ajuste.opcoes()[self.sessao.config.escolhida(ajuste)];
+            let texto = format!("{:<20}< {opcao} >", ajuste.titulo());
+            let estilo = if i == escolhido { SELECAO } else { NORMAL };
+            let faixa = Rect::new(dentro.x, y, dentro.width, 1);
+            tela.set_style(faixa, estilo);
+            tela.set_stringn(faixa.x, y, texto, largura, estilo);
+            self.alvos.push((faixa, Acao::Ajustar(i)));
+            y += 1;
+        }
+        let programa = format!("{} {} - {}", crate::NOME, env!("CARGO_PKG_VERSION"), t("MIT License", "Licença MIT"));
+        let autor = tf!("Author: {}", "Autor: {}", crate::AUTOR);
+        y += 1;
+        for (texto, estilo) in [(programa.as_str(), FRACO), (&autor, FRACO), (crate::SITE_DO_AUTOR, LINK)] {
+            if y >= fim {
+                break;
+            }
+            tela.set_stringn(dentro.x, y, texto, largura, estilo);
+            if estilo == LINK {
+                self.alvos.push((Rect::new(dentro.x, y, dentro.width, 1), Acao::SiteDoAutor));
+            }
+            y += 1;
+        }
+        let x = self.botao(tela, dentro.x, fim, t("[ Close ]", "[ Fechar ]"), SELECAO, Acao::Fechar);
+        let dica = t("↑↓ choose, ←→ change", "↑↓ escolhem, ←→ mudam");
+        tela.set_stringn(x + 2, fim, dica, usize::from(dentro.right().saturating_sub(x + 2)), FRACO);
+    }
+
     fn desenhar_seletor(&mut self, tela: &mut Buffer, area: Rect, seletor: &mut Seletor) {
-        let dentro = caixa(tela, area, area.width.min(90), area.height - 2, "Pasta onde procurar");
+        let dentro = caixa(tela, area, area.width.min(90), area.height - 2, t("Folder to search", "Pasta onde procurar"));
         let largura = usize::from(dentro.width);
 
         // Campo de texto: mostra o final quando não cabe, onde está o cursor.
@@ -885,7 +1016,7 @@ impl Tela {
             seletor.topo = escolhida + 1 - altura;
         }
         if !seletor.valida() {
-            tela.set_stringn(lista.x, lista.y, "Essa pasta não existe.", largura, MARCADO);
+            tela.set_stringn(lista.x, lista.y, t("That folder does not exist.", "Essa pasta não existe."), largura, MARCADO);
         }
         for (y, i) in (lista.y..lista.bottom()).zip(seletor.topo..seletor.pastas.len()) {
             let estilo = if seletor.escolhida == Some(i) { SELECAO } else { NORMAL };
@@ -896,9 +1027,12 @@ impl Tela {
         }
 
         let y = dentro.bottom() - 1;
-        let x = self.botao(tela, dentro.x, y, "[ F5 Procurar aqui ]", SELECAO, Acao::Usar);
-        let x = self.botao(tela, x + 2, y, "[ Esc Cancelar ]", NORMAL, Acao::Fechar);
-        let dica = "↑↓ e Enter ou clique: entrar na pasta";
+        let x = self.botao(tela, dentro.x, y, t("[ F5 Search here ]", "[ F5 Procurar aqui ]"), SELECAO, Acao::Usar);
+        let x = self.botao(tela, x + 2, y, t("[ Esc Cancel ]", "[ Esc Cancelar ]"), NORMAL, Acao::Fechar);
+        let dica = t(
+            "↑↓ and Enter, or click: go into the folder",
+            "↑↓ e Enter ou clique: entrar na pasta",
+        );
         tela.set_stringn(x + 2, y, dica, usize::from(dentro.right().saturating_sub(x + 2)), FRACO);
     }
 }
@@ -1029,13 +1163,18 @@ impl Seletor {
     fn rotulo(&self, i: usize) -> String {
         let pasta = &self.pastas[i];
         if Path::new(&self.texto).parent() == Some(pasta) {
-            "../  (pasta acima)".into()
+            t("../  (parent folder)", "../  (pasta acima)").into()
         } else if pasta.parent().is_none() {
             pasta.to_string_lossy().into_owned() // unidade, como D:\
         } else {
             format!("{}/", nome(pasta))
         }
     }
+}
+
+/// Tecla que confirma uma pergunta: Y em inglês e S em português.
+fn letra_do_sim() -> char {
+    t("y", "s").chars().next().unwrap()
 }
 
 fn nome(pasta: &Path) -> String {

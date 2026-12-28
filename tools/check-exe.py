@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Confere os ajustes de endereço de um .exe de 64 bits gerado no Linux.
 
-Uso: python3 conferir-exe.py doppel-remover.exe
+Uso: python3 tools/check-exe.py doppel-remover.exe
 
 O Windows carrega o programa em um endereço sorteado e corrige os pontos listados
 no próprio arquivo. Em 64 bits todos devem ser do tipo 10. Os do tipo 3 vêm de um
@@ -24,7 +24,7 @@ for i in range(secoes):
         cursor = posicao + inicio - endereco
         break
 else:
-    sys.exit("ERRO: o arquivo não tem tabela de ajustes.")
+    sys.exit("ERROR: the file has no relocation table.")
 
 tipos, fim = collections.Counter(), cursor + tamanho
 while cursor < fim:
@@ -35,5 +35,5 @@ while cursor < fim:
         tipos[item >> 12] += 1
     cursor += bloco
 errados = sum(n for tipo, n in tipos.items() if tipo not in (0, 10))
-print(f"{tipos[10]} ajustes certos, {errados} errados")
-sys.exit("ERRO: este .exe vai cair ao abrir no Windows." if errados else 0)
+print(f"{tipos[10]} good relocations, {errados} bad")
+sys.exit("ERROR: this .exe will crash on startup on Windows." if errados else 0)

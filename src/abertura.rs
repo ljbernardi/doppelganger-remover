@@ -7,6 +7,8 @@
 
 use std::path::Path;
 
+use crate::idioma::{t, tf};
+
 const ABREM_DIRETO: &[&str] = &[
     // imagens
     "jpg", "jpeg", "jfif", "png", "gif", "webp", "bmp", "tif", "tiff", "ico", "heic", "heif",
@@ -28,7 +30,7 @@ pub fn pode_executar(caminho: &Path) -> bool {
 }
 
 pub fn abrir(caminho: &Path) -> Result<(), String> {
-    open::that_detached(caminho).map_err(|erro| format!("Não foi possível abrir: {erro}"))
+    open::that_detached(caminho).map_err(|erro| tf!("Could not open: {erro}", "Não foi possível abrir: {erro}"))
 }
 
 /// Mostra uma pasta no gerenciador de arquivos.
@@ -48,11 +50,16 @@ pub fn pergunta(caminho: &Path) -> String {
         .filter(|c| !c.is_control() && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
         .collect();
     let tipo = match caminho.extension() {
-        Some(extensao) => format!("do tipo .{}", extensao.to_string_lossy()),
-        None => "sem extensão".into(),
+        Some(extensao) => {
+            let extensao = extensao.to_string_lossy();
+            tf!("is a .{extensao} file", "é um arquivo do tipo .{extensao}")
+        }
+        None => t("is a file with no extension", "é um arquivo sem extensão").into(),
     };
-    format!(
-        "\"{nome}\" é um arquivo {tipo} e pode ser um programa. Nesse caso, abrir vai \
+    tf!(
+        "\"{nome}\" {tipo} and may be a program. If so, opening it will RUN IT.\n\nOnly continue \
+         if you trust this file. Open it anyway?",
+        "\"{nome}\" {tipo} e pode ser um programa. Nesse caso, abrir vai \
          EXECUTÁ-LO.\n\nSó continue se você confia neste arquivo. Quer abrir mesmo assim?"
     )
 }

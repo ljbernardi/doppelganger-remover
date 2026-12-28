@@ -14,9 +14,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use crate::abertura;
+use crate::config::{Ajuste, Configuracoes};
 use crate::exclusao;
+use crate::idioma::{t, tf, BIN};
 use crate::motor::{self, Arquivo, Erro, Fica, Grupo, Opcoes, PastaVazia, Progresso, Resultado};
-use crate::texto::{contar, milhar, tamanho};
+use crate::texto::{contar, decimal, milhar, tamanho};
 
 /// Trabalho em andamento na outra thread.
 struct Tarefa {
@@ -85,6 +87,7 @@ pub struct Sessao {
     pasta_exata: Option<PathBuf>,
     pub opcoes: Opcoes,
     pub lixeira: bool,
+    pub config: Configuracoes,
     pub grupos: Vec<Grupo>,
     pub pastas_vazias: Vec<PastaVazia>,
     /// A última busca incluiu pastas vazias? Só então as telas mostram a caixa
@@ -101,19 +104,20 @@ pub struct Sessao {
 }
 
 impl Sessao {
-    pub fn nova(pasta: Option<PathBuf>) -> Sessao {
+    pub fn nova(pasta: Option<PathBuf>, config: Configuracoes) -> Sessao {
         let mut sessao = Sessao {
             pasta: String::new(),
             pasta_exata: None,
             opcoes: Opcoes::default(),
             lixeira: true,
+            config,
             grupos: Vec::new(),
             pastas_vazias: Vec::new(),
             buscou_pastas: false,
             pastas_abertas: true,
             avisos: Vec::new(),
             mostrar_avisos: false,
-            situacao: "Escolha uma pasta e mande procurar.".into(),
+            situacao: t("Choose a folder and search.", "Escolha uma pasta e mande procurar.").into(),
             pergunta: None,
             tarefa: None,
         };
@@ -151,6 +155,17 @@ impl Sessao {
 
     pub fn ocupada(&self) -> bool {
         self.tarefa.is_some()
+    }
+
+    /// Muda uma opção do menu de configurações.
+    pub fn configurar(&mut self, ajuste: Ajuste, opcao: usize) {
+        self.situacao = match self.config.escolher(ajuste, opcao) {
+            Ok(()) => t("Settings saved.", "Configurações salvas.").into(),
+            Err(erro) => tf!(
+                "The change is active, but could not be saved: {erro}",
+                "A mudança já vale, mas não foi possível gravá-la: {erro}"
+            ),
+        };
     }
 
     // ------------------------------------------------------------- marcação
@@ -209,9 +224,13 @@ impl Sessao {
             Linha::Grupo(g) => self.grupos[g].marcar_todos(Fica::Original),
             Linha::Arquivo(g, a) => {
                 if !self.grupos[g].alternar(a) {
-                    self.situacao = "Um arquivo de cada grupo precisa ficar. Para apagar este, \
-                                     desmarque outro do mesmo grupo antes."
-                        .into();
+                    self.situacao = t(
+                        "One file in each group must stay. To delete this one, clear another file \
+                         in the same group first.",
+                        "Um arquivo de cada grupo precisa ficar. Para apagar este, desmarque outro \
+                         do mesmo grupo antes.",
+                    )
+                    .into();
                     return;
                 }
             }
@@ -241,15 +260,20 @@ impl Sessao {
         }
         self.grupos.iter_mut().for_each(|grupo| grupo.marcar_todos(fica));
         let qual = match fica {
-            Fica::Original => "original",
-            Fica::MaisAntigo => "mais antigo",
+            Fica::Original => t("original", "original"),
+            Fica::MaisAntigo => t("oldest", "mais antigo"),
         };
         let (n, bytes) = self.marcados();
-        self.situacao = format!(
-            "{} ({}), em {}. Ficou de fora o {qual} de cada grupo.",
-            contar(n, "arquivo marcado", "arquivos marcados"),
-            tamanho(bytes),
-            contar(self.grupos.len(), "grupo", "grupos"),
+        let arquivos = contar(
+            n,
+            t("file selected", "arquivo marcado"),
+            t("files selected", "arquivos marcados"),
+        );
+        let bytes = tamanho(bytes);
+        let grupos = contar(self.grupos.len(), t("group", "grupo"), t("groups", "grupos"));
+        self.situacao = tf!(
+            "{arquivos} ({bytes}), in {grupos}. The {qual} in each group was left out.",
+            "{arquivos} ({bytes}), em {grupos}. Ficou de fora o {qual} de cada grupo."
         );
     }
 
@@ -273,23 +297,24 @@ impl Sessao {
         self.pastas_vazias.iter().filter(|p| p.marcada).count()
     }
 
-    /// "8 arquivos (1,3 MB) e 2 pastas vazias". None se nada estiver marcado.
+    /// "8 files (1.3 MB) and 2 empty folders". None se nada estiver marcado.
     pub fn resumo_dos_marcados(&self) -> Option<String> {
         let (n, bytes) = self.marcados();
-        let arquivos = format!("{} ({})", contar(n, "arquivo", "arquivos"), tamanho(bytes));
-        let pastas = contar(self.pastas_marcadas(), "pasta vazia", "pastas vazias");
+        let arquivos = contar(n, t("file", "arquivo"), t("files", "arquivos"));
+        let arquivos = format!("{arquivos} ({})", tamanho(bytes));
+        let pastas = pastas_vazias(self.pastas_marcadas());
         match (n, self.pastas_marcadas()) {
             (0, 0) => None,
             (_, 0) => Some(arquivos),
             (0, _) => Some(pastas),
-            _ => Some(format!("{arquivos} e {pastas}")),
+            _ => Some(tf!("{arquivos} and {pastas}", "{arquivos} e {pastas}")),
         }
     }
 
     fn resumir_marcados(&mut self) {
         self.situacao = match self.resumo_dos_marcados() {
-            Some(resumo) => format!("Para apagar: {resumo}."),
-            None => "Nada marcado.".into(),
+            Some(resumo) => tf!("To delete: {resumo}.", "Para apagar: {resumo}."),
+            None => t("Nothing selected.", "Nada marcado.").into(),
         };
     }
 
@@ -298,9 +323,10 @@ impl Sessao {
         let grupo = &self.grupos[g];
         let mut texto = String::new();
         if a == 0 {
-            texto = format!("Sugerido: {}", grupo.motivo);
+            let motivo = grupo.motivo.texto();
+            texto = tf!("Suggested: {motivo}", "Sugerido: {motivo}");
         } else if a == grupo.mais_antigo {
-            texto = "Mais antigo".into();
+            texto = t("Oldest", "Mais antigo").into();
         }
         let links = grupo.arquivos[a].links;
         if links > 1 {
@@ -313,20 +339,28 @@ impl Sessao {
     }
 
     pub fn titulo_das_pastas(&self) -> String {
-        contar(self.pastas_vazias.len(), "pasta vazia", "pastas vazias")
+        pastas_vazias(self.pastas_vazias.len())
     }
 
     /// Texto da coluna Observação de uma pasta vazia.
     pub fn observacao_da_pasta(&self, p: usize) -> String {
         match self.pastas_vazias[p].subpastas {
             0 => String::new(),
-            n => format!("Contém {}", contar(n, "subpasta vazia", "subpastas vazias")),
+            n => {
+                let dentro = contar(
+                    n,
+                    t("empty subfolder", "subpasta vazia"),
+                    t("empty subfolders", "subpastas vazias"),
+                );
+                tf!("Contains {dentro}", "Contém {dentro}")
+            }
         }
     }
 
     pub fn titulo_do_grupo(&self, g: usize) -> String {
         let grupo = &self.grupos[g];
-        format!("{} arquivos iguais, {} a liberar", grupo.arquivos.len(), tamanho(grupo.desperdicio()))
+        let (n, bytes) = (grupo.arquivos.len(), tamanho(grupo.desperdicio()));
+        tf!("{n} identical files, {bytes} to free", "{n} arquivos iguais, {bytes} a liberar")
     }
 
     // ---------------------------------------------------------------- ações
@@ -338,13 +372,19 @@ impl Sessao {
         }
         let pasta = self.caminho();
         if self.pasta.trim().is_empty() || !pasta.is_dir() {
-            self.situacao = "Essa pasta não existe. Escolha outra.".into();
+            self.situacao = t("That folder does not exist. Choose another.", "Essa pasta não existe. Escolha outra.")
+                .into();
         } else if exclusao::pasta_de_sistema(&pasta) {
             self.pergunta = Some(Pergunta {
-                texto: "Esta pasta contém arquivos do sistema ou de programas instalados. Ali é \
-                        comum haver cópias necessárias, e apagá-las pode fazer algo parar de \
-                        funcionar.\n\nQuer procurar mesmo assim?"
-                    .into(),
+                texto: t(
+                    "This folder contains system files or installed programs. Copies are often \
+                     needed there, and deleting them can make something stop working.\n\n\
+                     Search it anyway?",
+                    "Esta pasta contém arquivos do sistema ou de programas instalados. Ali é comum \
+                     haver cópias necessárias, e apagá-las pode fazer algo parar de funcionar.\n\n\
+                     Quer procurar mesmo assim?",
+                )
+                .into(),
                 acao: Acao::Buscar(pasta),
             });
         } else {
@@ -368,30 +408,42 @@ impl Sessao {
             .peekable();
         let sem_lixeira = marcados.peek().is_some_and(|c| exclusao::sem_lixeira(c));
         let mut texto = if self.lixeira {
-            format!("Mandar {quantos} para a Lixeira?")
+            tf!("Move {quantos} to the {BIN}?", "Mandar {quantos} para a Lixeira?")
         } else {
-            format!(
+            tf!(
+                "PERMANENTLY delete {quantos}?\n\nNothing goes to the {BIN} and this cannot be \
+                 undone.",
                 "Apagar {quantos} DEFINITIVAMENTE?\n\nNada vai para a Lixeira e não há como \
                  desfazer."
             )
         };
         if self.lixeira && sem_lixeira {
-            texto.push_str(
+            texto.push_str(t(
+                "\n\nThis folder is on a USB drive or on the network, where Windows usually has no \
+                 Recycle Bin. If so, nothing is deleted and the items are listed in the warnings.",
                 "\n\nEsta pasta está em um pendrive ou na rede, onde o Windows costuma não ter \
                  Lixeira. Nesse caso nada é apagado e os itens aparecem nos avisos.",
-            );
+            ));
         }
         if marcados.any(|caminho| exclusao::sincronizado(caminho)) {
-            texto.push_str(
+            texto.push_str(t(
+                "\n\nSome items are in a OneDrive folder. Deleting them here also deletes them from \
+                 the cloud and from the other devices linked to the account.",
                 "\n\nHá itens em uma pasta do OneDrive. Apagar aqui apaga também na nuvem e nos \
                  outros aparelhos ligados à conta.",
-            );
+            ));
         }
         if self.marcados().0 > 0 {
-            texto.push_str("\n\nPelo menos um arquivo de cada grupo continua no lugar.");
+            texto.push_str(t(
+                "\n\nAt least one file in each group stays in place.",
+                "\n\nPelo menos um arquivo de cada grupo continua no lugar.",
+            ));
         }
         if self.pastas_marcadas() > 0 {
-            texto.push_str("\n\nCada pasta só é removida se ainda estiver vazia.");
+            texto.push_str(t(
+                "\n\nEach folder is only removed if it is still empty.",
+                "\n\nCada pasta só é removida se ainda estiver vazia.",
+            ));
         }
         self.pergunta = Some(Pergunta { texto, acao: Acao::Apagar });
     }
@@ -432,13 +484,21 @@ impl Sessao {
         }
     }
 
+    pub fn abrir_site_do_autor(&mut self) {
+        let site = Path::new(crate::SITE_DO_AUTOR);
+        self.informar_abertura(site, abertura::abrir(site));
+    }
+
     fn abrir_agora(&mut self, caminho: &Path) {
         self.informar_abertura(caminho, abertura::abrir(caminho));
     }
 
     fn informar_abertura(&mut self, caminho: &Path, resultado: Result<(), String>) {
         self.situacao = match resultado {
-            Ok(()) => format!("Abrindo {}…", caminho.to_string_lossy()),
+            Ok(()) => {
+                let caminho = caminho.to_string_lossy();
+                tf!("Opening {caminho}…", "Abrindo {caminho}…")
+            }
             Err(erro) => erro,
         };
     }
@@ -510,7 +570,11 @@ impl Sessao {
             Err(TryRecvError::Disconnected) => {
                 self.grupos.clear();
                 self.pastas_vazias.clear();
-                self.situacao = "A operação parou por um erro interno. Procure de novo.".into();
+                self.situacao = t(
+                    "The operation stopped because of an internal error. Search again.",
+                    "A operação parou por um erro interno. Procure de novo.",
+                )
+                .into();
             }
         }
         self.tarefa = None;
@@ -520,11 +584,11 @@ impl Sessao {
         let resultado = match resultado {
             Ok(resultado) => resultado,
             Err(Erro::Cancelado) => {
-                self.situacao = "Busca cancelada.".into();
+                self.situacao = t("Search cancelled.", "Busca cancelada.").into();
                 return;
             }
             Err(erro) => {
-                self.situacao = format!("Não foi possível ler a pasta: {erro}.");
+                self.situacao = tf!("Could not read the folder: {erro}.", "Não foi possível ler a pasta: {erro}.");
                 return;
             }
         };
@@ -533,35 +597,51 @@ impl Sessao {
         self.pastas_abertas = true;
         self.avisos = resultado.avisos;
         let mut texto = if self.grupos.is_empty() {
-            "Nenhum duplicado encontrado.".to_string()
+            t("No duplicates found.", "Nenhum duplicado encontrado.").to_string()
         } else {
             let copias: usize = self.grupos.iter().map(|g| g.arquivos.len() - 1).sum();
-            let bytes = self.grupos.iter().map(Grupo::desperdicio).sum();
-            format!(
-                "{} de duplicados, {}, {}.",
-                contar(self.grupos.len(), "grupo", "grupos"),
-                contar(copias, "cópia a mais", "cópias a mais"),
-                tamanho(bytes)
-            )
+            let bytes = tamanho(self.grupos.iter().map(Grupo::desperdicio).sum());
+            let grupos = contar(
+                self.grupos.len(),
+                t("group of duplicates", "grupo de duplicados"),
+                t("groups of duplicates", "grupos de duplicados"),
+            );
+            let copias = contar(
+                copias,
+                t("extra copy", "cópia a mais"),
+                t("extra copies", "cópias a mais"),
+            );
+            format!("{grupos}, {copias}, {bytes}.")
         };
         if self.buscou_pastas {
             texto.push_str(&match self.pastas_vazias.len() {
-                0 => " Nenhuma pasta vazia.".to_string(),
+                0 => t(" No empty folders.", " Nenhuma pasta vazia.").to_string(),
                 _ => format!(" {}.", self.titulo_das_pastas()),
             });
         }
-        let segundos = format!("{segundos:.1}").replace('.', ",");
-        let total = contar(resultado.total as usize, "arquivo verificado", "arquivos verificados");
-        texto.push_str(&format!(" {total} em {segundos} s"));
+        let segundos = decimal(segundos.into());
+        let total = contar(
+            resultado.total as usize,
+            t("file checked", "arquivo verificado"),
+            t("files checked", "arquivos verificados"),
+        );
+        texto.push_str(&tf!(" {total} in {segundos} s", " {total} em {segundos} s"));
         if resultado.ocultos_ignorados > 0 {
             let ocultos = resultado.ocultos_ignorados as usize;
             texto.push_str("; ");
-            texto.push_str(&contar(ocultos, "item oculto ignorado", "itens ocultos ignorados"));
+            texto.push_str(&contar(
+                ocultos,
+                t("hidden item skipped", "item oculto ignorado"),
+                t("hidden items skipped", "itens ocultos ignorados"),
+            ));
         }
         if resultado.so_na_nuvem > 0 {
             texto.push_str("; ");
             texto.push_str(&milhar(resultado.so_na_nuvem as u64));
-            texto.push_str(" só na nuvem, não comparados (veja os avisos)");
+            texto.push_str(t(
+                " only in the cloud, not compared (see the warnings)",
+                " só na nuvem, não comparados (veja os avisos)",
+            ));
         }
         self.situacao = texto + ".";
     }
@@ -583,19 +663,31 @@ impl Sessao {
         let n = exclusao.apagados.len();
         let mut texto = String::new();
         if n > 0 || exclusao.pastas.is_empty() {
-            let arquivos = contar(n, "arquivo apagado", "arquivos apagados");
+            let arquivos = contar(
+                n,
+                t("file deleted", "arquivo apagado"),
+                t("files deleted", "arquivos apagados"),
+            );
             texto = format!("{arquivos} ({}).", tamanho(bytes));
         }
         if !exclusao.pastas.is_empty() {
-            let pastas = contar(exclusao.pastas.len(), "pasta removida", "pastas removidas");
+            let pastas = contar(
+                exclusao.pastas.len(),
+                t("folder removed", "pasta removida"),
+                t("folders removed", "pastas removidas"),
+            );
             texto = format!("{texto} {pastas}.").trim_start().to_string();
         }
         if exclusao.cancelada {
-            texto.push_str(" O restante foi cancelado.");
+            texto.push_str(t(" The rest was cancelled.", " O restante foi cancelado."));
         }
         if !exclusao.falhas.is_empty() {
-            let falhas = contar(exclusao.falhas.len(), "item não foi apagado", "itens não foram apagados");
-            texto.push_str(&format!(" {falhas}, veja os avisos."));
+            let falhas = contar(
+                exclusao.falhas.len(),
+                t("item was not deleted", "item não foi apagado"),
+                t("items were not deleted", "itens não foram apagados"),
+            );
+            texto.push_str(&tf!(" {falhas}, see the warnings.", " {falhas}, veja os avisos."));
             self.mostrar_avisos = true;
         }
         self.avisos = exclusao.falhas;
@@ -606,29 +698,49 @@ impl Sessao {
     pub fn andamento(&self) -> Option<(String, Option<f32>)> {
         let tarefa = self.tarefa.as_ref()?;
         if tarefa.cancelar.load(Ordering::Relaxed) {
-            return Some(("Cancelando…".into(), None));
+            return Some((t("Cancelling…", "Cancelando…").into(), None));
         }
         let fracao = |feito: u64, total: u64| Some(feito as f32 / total.max(1) as f32);
         let progresso = *tarefa.progresso.lock().unwrap();
         Some(match progresso {
-            Progresso::Comecando => ("Começando…".into(), None),
+            Progresso::Comecando => (t("Starting…", "Começando…").into(), None),
             Progresso::Listando { arquivos } => {
-                (format!("Listando: {} arquivos…", milhar(arquivos)), None)
+                let n = milhar(arquivos);
+                (tf!("Listing: {n} files…", "Listando: {n} arquivos…"), None)
             }
             Progresso::Separando { feito, total } => (
-                format!("Separando candidatos: {} de {}…", milhar(feito), milhar(total)),
+                tf!(
+                    "Picking candidates: {} of {}…",
+                    "Separando candidatos: {} de {}…",
+                    milhar(feito),
+                    milhar(total)
+                ),
                 fracao(feito, total),
             ),
             Progresso::Lendo { feito, total } => (
-                format!("Lendo o conteúdo completo: {} de {}…", tamanho(feito), tamanho(total)),
+                tf!(
+                    "Reading full content: {} of {}…",
+                    "Lendo o conteúdo completo: {} de {}…",
+                    tamanho(feito),
+                    tamanho(total)
+                ),
                 fracao(feito, total),
             ),
             Progresso::Apagando { feito, total } => (
-                format!("Conferindo e apagando: {} de {}…", milhar(feito), milhar(total)),
+                tf!(
+                    "Checking and deleting: {} of {}…",
+                    "Conferindo e apagando: {} de {}…",
+                    milhar(feito),
+                    milhar(total)
+                ),
                 fracao(feito, total),
             ),
         })
     }
+}
+
+fn pastas_vazias(n: usize) -> String {
+    contar(n, t("empty folder", "pasta vazia"), t("empty folders", "pastas vazias"))
 }
 
 /// Apaga o que foi planejado, um item por vez. Roda na outra thread.

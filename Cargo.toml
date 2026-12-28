@@ -1,9 +1,13 @@
 [package]
 name = "doppel-remover"
-version = "2.2.0"
+version = "2.3.0"
+authors = ["Lucas José Bernardi"]
+homepage = "https://carreira.bernardi.inf.br/"
+repository = "https://github.com/ljbernardi/doppelganger-remover"
+license = "MIT"
 edition = "2021"
 rust-version = "1.95"
-description = "Doppelganger Remover: encontra e apaga arquivos duplicados, com janela e modo terminal"
+description = "Finds and deletes duplicate files, with a window and a terminal mode"
 publish = false
 
 [dependencies]

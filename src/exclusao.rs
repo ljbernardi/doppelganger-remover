@@ -9,10 +9,11 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::idioma::{t, tf, BIN};
 use crate::motor::{Arquivo, Erro, PastaVazia, BLOCO};
 
 fn recusa(texto: &str) -> Erro {
-    Erro::Falha(format!("{texto}; não foi apagado"))
+    Erro::Falha(tf!("{texto}; not deleted", "{texto}; não foi apagado"))
 }
 
 /// Compara dois arquivos byte a byte, do começo ao fim.
@@ -53,7 +54,7 @@ pub fn apagar(
 ) -> Result<(), Erro> {
     // 1. O alvo ainda é o arquivo que a pessoa viu na lista?
     if !alvo.sem_mudanca()? {
-        return Err(recusa("mudou depois da verificação"));
+        return Err(recusa(t("changed after the scan", "mudou depois da verificação")));
     }
 
     // 2. Existe outro arquivo, de verdade, com o mesmo conteúdo agora?
@@ -73,17 +74,20 @@ pub fn apagar(
         }
     }
     if !provado {
-        return Err(recusa("nenhuma cópia idêntica foi encontrada para ficar"));
+        return Err(recusa(t(
+            "no identical copy was found to keep",
+            "nenhuma cópia idêntica foi encontrada para ficar",
+        )));
     }
 
     // 3. A comparação pode demorar em arquivos grandes; confere de novo.
     if !alvo.sem_mudanca()? {
-        return Err(recusa("mudou durante a conferência"));
+        return Err(recusa(t("changed during the check", "mudou durante a conferência")));
     }
 
     remover(&alvo.caminho)?;
     if fs::symlink_metadata(&alvo.caminho).is_ok() {
-        return Err(Erro::Falha("o sistema não removeu o arquivo".into()));
+        return Err(Erro::Falha(t("the system did not remove the file", "o sistema não removeu o arquivo").into()));
     }
     Ok(())
 }
@@ -111,10 +115,10 @@ fn so_pastas(raiz: &Path) -> io::Result<Option<Vec<PathBuf>>> {
 pub fn apagar_pasta(alvo: &PastaVazia, lixeira: bool) -> Result<(), Erro> {
     let mesma = PastaVazia::ler(&alvo.caminho, 0)?.is_some_and(|agora| agora.id == alvo.id);
     if !mesma {
-        return Err(recusa("foi trocada depois da verificação"));
+        return Err(recusa(t("was replaced after the scan", "foi trocada depois da verificação")));
     }
     let Some(pastas) = so_pastas(&alvo.caminho)? else {
-        return Err(recusa("não está mais vazia"));
+        return Err(recusa(t("is no longer empty", "não está mais vazia")));
     };
     if lixeira {
         para_lixeira(&alvo.caminho)?;
@@ -126,7 +130,7 @@ pub fn apagar_pasta(alvo: &PastaVazia, lixeira: bool) -> Result<(), Erro> {
         }
     }
     if fs::symlink_metadata(&alvo.caminho).is_ok() {
-        return Err(Erro::Falha("o sistema não removeu a pasta".into()));
+        return Err(Erro::Falha(t("the system did not remove the folder", "o sistema não removeu a pasta").into()));
     }
     Ok(())
 }
@@ -162,7 +166,10 @@ pub fn para_lixeira(caminho: &Path) -> Result<(), Erro> {
             trash::Error::Os { description, .. } => description,
             outro => outro.to_string(),
         };
-        Erro::Falha(format!("não foi para a Lixeira ({motivo}); não foi apagado"))
+        Erro::Falha(tf!(
+            "not moved to the {BIN} ({motivo}); not deleted",
+            "não foi para a Lixeira ({motivo}); não foi apagado"
+        ))
     })
 }
 

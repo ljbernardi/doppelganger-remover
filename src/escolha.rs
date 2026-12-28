@@ -16,7 +16,30 @@ use std::time::Duration;
 use regex::Regex;
 use unicode_normalization::UnicodeNormalization;
 
+use crate::idioma::t;
 use crate::motor::Arquivo;
+
+/// Por que um arquivo foi sugerido para ficar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Motivo {
+    NomeOriginal,
+    NomeMaisProximo,
+    MaisAntigo,
+    CriadoAntes,
+    OrdemDoNome,
+}
+
+impl Motivo {
+    pub fn texto(self) -> &'static str {
+        match self {
+            Motivo::NomeOriginal => t("original name", "nome original"),
+            Motivo::NomeMaisProximo => t("closest to original", "nome mais próximo do original"),
+            Motivo::MaisAntigo => t("oldest", "mais antigo"),
+            Motivo::CriadoAntes => t("oldest (created)", "mais antigo (criação)"),
+            Motivo::OrdemDoNome => t("same date; 1st by name", "mesma data; 1º pelo nome"),
+        }
+    }
+}
 
 /// FAT e exFAT (pendrives) guardam a modificação com precisão de 2 segundos.
 /// Diferenças menores que isso podem ser só arredondamento.
@@ -125,18 +148,18 @@ fn ordem_natural(texto: &str) -> Vec<Pedaco> {
 }
 
 /// Devolve a posição do arquivo sugerido para ficar e o motivo, para a tela.
-pub fn escolher(arquivos: &[Arquivo]) -> (usize, &'static str) {
+pub fn escolher(arquivos: &[Arquivo]) -> (usize, Motivo) {
     let marcas = contar_marcas(arquivos);
     let menor = *marcas.iter().min().expect("grupo não vazio");
     let mut restam: Vec<usize> = (0..arquivos.len()).filter(|&i| marcas[i] == menor).collect();
     if restam.len() == 1 {
-        let motivo = if menor == 0 { "nome original" } else { "nome mais próximo do original" };
+        let motivo = if menor == 0 { Motivo::NomeOriginal } else { Motivo::NomeMaisProximo };
         return (restam[0], motivo);
     }
     if let Some(motivo) = filtrar_por_data(arquivos, &mut restam) {
         return (restam[0], motivo);
     }
-    (primeiro_pelo_nome(arquivos, restam), "mesma data; 1º pelo nome")
+    (primeiro_pelo_nome(arquivos, restam), Motivo::OrdemDoNome)
 }
 
 /// Devolve a posição do arquivo mais antigo. Aqui a data decide sozinha; o nome
@@ -158,7 +181,7 @@ fn contar_marcas(arquivos: &[Arquivo]) -> Vec<usize> {
 
 /// Deixa em `restam` só os mais antigos. Devolve o motivo se sobrar um só, ou
 /// None se a data não resolver o empate.
-fn filtrar_por_data(arquivos: &[Arquivo], restam: &mut Vec<usize>) -> Option<&'static str> {
+fn filtrar_por_data(arquivos: &[Arquivo], restam: &mut Vec<usize>) -> Option<Motivo> {
     // A modificação vem antes da criação: copiar um arquivo preserva a primeira
     // (ou a deixa mais nova) e, no Windows, sempre renova a segunda.
     let primeira = restam.iter().map(|&i| arquivos[i].modificado).min()?;
@@ -166,7 +189,7 @@ fn filtrar_por_data(arquivos: &[Arquivo], restam: &mut Vec<usize>) -> Option<&'s
         arquivos[i].modificado.duration_since(primeira).unwrap_or_default() <= TOLERANCIA
     });
     if restam.len() == 1 {
-        return Some("mais antigo");
+        return Some(Motivo::MaisAntigo);
     }
 
     // Nem todo sistema de arquivos informa a criação. Só vale se todos têm.
@@ -174,14 +197,14 @@ fn filtrar_por_data(arquivos: &[Arquivo], restam: &mut Vec<usize>) -> Option<&'s
         let primeira = restam.iter().map(|&i| arquivos[i].criado).min()?;
         restam.retain(|&i| arquivos[i].criado == primeira);
         if restam.len() == 1 {
-            return Some("mais antigo (criação)");
+            return Some(Motivo::CriadoAntes);
         }
     }
 
     // Agora sem a tolerância: até um segundo de diferença desempata.
     let primeira = restam.iter().map(|&i| arquivos[i].modificado).min()?;
     restam.retain(|&i| arquivos[i].modificado == primeira);
-    (restam.len() == 1).then_some("mais antigo")
+    (restam.len() == 1).then_some(Motivo::MaisAntigo)
 }
 
 fn primeiro_pelo_nome(arquivos: &[Arquivo], restam: Vec<usize>) -> usize {

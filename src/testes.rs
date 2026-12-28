@@ -11,6 +11,7 @@ use tempfile::TempDir;
 
 use crate::escolha::{escolher, mais_antigo, marcas_de_copia};
 use crate::exclusao::{apagar, apagar_pasta, definitivo};
+use crate::idioma::{self, Idioma};
 use crate::motor::*;
 use crate::{abertura, miniatura, texto};
 
@@ -405,7 +406,7 @@ fn programas_pedem_confirmacao_antes_de_abrir() {
     }
     // U+202E inverteria o texto na tela: "fotogpj.exe" viraria "fotoexe.jpg".
     let texto = abertura::pergunta(Path::new("foto\u{202e}gpj.exe"));
-    assert!(!texto.contains('\u{202e}') && texto.contains("do tipo .exe"));
+    assert!(!texto.contains('\u{202e}') && texto.contains("is a .exe file"));
 }
 
 // ----------------------------------------------------------- pastas vazias
@@ -476,7 +477,7 @@ fn nao_remove_pasta_que_deixou_de_estar_vazia() {
         let vazia = p.procurar(COM_PASTAS).pastas_vazias.remove(0);
         let novo = p.criar("a/b/c/.novo", b"importante", 0);
         let erro = apagar_pasta(&vazia, lixeira).unwrap_err().to_string();
-        assert!(erro.contains("não está mais vazia"), "{erro}");
+        assert!(erro.contains("no longer empty"), "{erro}");
         assert!(novo.exists() && p.0.path().join("a/d").exists());
     }
 }
@@ -517,7 +518,14 @@ fn remove_pasta_somente_leitura_no_windows() {
 // ------------------------------------------------------------------- texto
 
 #[test]
-fn formatos_brasileiros() {
+fn formatos_de_cada_idioma() {
+    assert_eq!(texto::tamanho(5_300_000), "5.1 MB");
+    assert_eq!(texto::milhar(1_234_567), "1,234,567");
+    let hora = Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1_600_000_000));
+    assert!(texto::data(hora).starts_with("2020-09-1"));
+
+    idioma::usar(Idioma::Portugues);
+    assert!(texto::data(hora).contains("/09/2020 "));
     assert_eq!(texto::tamanho(1023), "1023 B");
     assert_eq!(texto::tamanho(5_300_000), "5,1 MB");
     assert_eq!(texto::milhar(1_234_567), "1.234.567");

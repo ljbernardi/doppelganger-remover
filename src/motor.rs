@@ -24,7 +24,8 @@ use std::time::SystemTime;
 
 use sha2::{Digest, Sha256};
 
-use crate::escolha::{escolher, mais_antigo};
+use crate::escolha::{escolher, mais_antigo, Motivo};
+use crate::idioma::{t, tf};
 use crate::miniatura::eh_imagem;
 
 /// Quanto se lê do começo de cada arquivo no passo 2.
@@ -48,7 +49,7 @@ pub enum Erro {
 impl fmt::Display for Erro {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
-            Erro::Cancelado => write!(f, "cancelado"),
+            Erro::Cancelado => f.write_str(t("cancelled", "cancelado")),
             Erro::Falha(texto) => write!(f, "{texto}"),
         }
     }
@@ -57,15 +58,15 @@ impl fmt::Display for Erro {
 impl From<io::Error> for Erro {
     fn from(erro: io::Error) -> Self {
         Erro::Falha(match erro.kind() {
-            io::ErrorKind::NotFound => "não encontrado".into(),
-            io::ErrorKind::PermissionDenied => "sem permissão de acesso".into(),
+            io::ErrorKind::NotFound => t("not found", "não encontrado").into(),
+            io::ErrorKind::PermissionDenied => t("permission denied", "sem permissão de acesso").into(),
             _ => erro.to_string(),
         })
     }
 }
 
 fn mudou() -> Erro {
-    Erro::Falha("o arquivo mudou durante a leitura".into())
+    Erro::Falha(t("the file changed while being read", "o arquivo mudou durante a leitura").into())
 }
 
 // ---------------------------------------------------------------------------
@@ -231,7 +232,7 @@ pub struct Grupo {
     /// Uma marca por arquivo, na mesma ordem.
     pub marcados: Vec<bool>,
     /// Por que o primeiro foi escolhido.
-    pub motivo: &'static str,
+    pub motivo: Motivo,
     /// Posição do mais antigo, que pode não ser o sugerido.
     pub mais_antigo: usize,
     /// Tem miniatura para mostrar? Basta um dos nomes indicar imagem, já que o
@@ -383,8 +384,11 @@ fn vazias(mut percorridas: Vec<Percorrida>, avisos: &mut Vec<(PathBuf, String)>)
         let acima = percorridas[i].acima;
         if !percorridas[i].ocupada && percorridas[i].so_na_nuvem {
             percorridas[i].ocupada = true;
-            let motivo = "parece vazia, mas está só na nuvem; não foi listada".to_string();
-            avisos.push((percorridas[i].caminho.clone(), motivo));
+            let motivo = t(
+                "looks empty, but is only in the cloud; not listed",
+                "parece vazia, mas está só na nuvem; não foi listada",
+            );
+            avisos.push((percorridas[i].caminho.clone(), motivo.into()));
         }
         if percorridas[i].ocupada {
             percorridas[acima].ocupada = true;
@@ -550,7 +554,8 @@ fn listar(
             Ok(itens) => itens,
             Err(erro) => {
                 percorridas[atual].ocupada = true; // não dá para saber
-                let motivo = format!("pasta não lida: {}", Erro::from(erro));
+                let erro = Erro::from(erro);
+                let motivo = tf!("folder not read: {erro}", "pasta não lida: {erro}");
                 resultado.avisos.push((pasta, motivo));
                 continue;
             }
@@ -564,7 +569,8 @@ fn listar(
             let item = match item {
                 Ok(item) => item,
                 Err(erro) => {
-                    let motivo = format!("lista incompleta: {}", Erro::from(erro));
+                    let erro = Erro::from(erro);
+                    let motivo = tf!("incomplete listing: {erro}", "lista incompleta: {erro}");
                     resultado.avisos.push((pasta.clone(), motivo));
                     continue;
                 }
@@ -605,8 +611,11 @@ fn listar(
                 continue; // soquetes, dispositivos etc.
             }
             if sistema::so_na_nuvem(&dados) {
-                let motivo = "está só na nuvem; não foi baixado nem comparado".to_string();
-                resultado.avisos.push((caminho, motivo));
+                let motivo = t(
+                    "is only in the cloud; not downloaded or compared",
+                    "está só na nuvem; não foi baixado nem comparado",
+                );
+                resultado.avisos.push((caminho, motivo.into()));
                 resultado.so_na_nuvem += 1;
                 continue;
             }

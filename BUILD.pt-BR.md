@@ -1,5 +1,7 @@
 # Como compilar o Doppelganger Remover
 
+[English](BUILD.md) | **Português**
+
 O resultado é um programa só, que pode ser copiado para outro computador do mesmo
 sistema. A primeira compilação baixa as bibliotecas da internet e demora alguns
 minutos. As seguintes são bem mais rápidas.
@@ -18,7 +20,7 @@ minutos. As seguintes são bem mais rápidas.
 3. Entre na pasta do código (a que tem o `Cargo.toml`) e compile:
 
    ```powershell
-   cd C:\caminho\para\doppel-remover
+   cd C:\caminho\para\doppelganger-remover
    cargo build --release
    ```
 
@@ -48,7 +50,7 @@ computador" na primeira vez em que ele for aberto em outra máquina. Clique em
 3. Entre na pasta do código e compile:
 
    ```sh
-   cd /caminho/para/doppel-remover
+   cd /caminho/para/doppelganger-remover
    cargo build --release
    ```
 
@@ -79,23 +81,21 @@ for distribuir, compile na mais antiga que quer atender.
 
 ## Gerar o .exe a partir do Linux
 
-Foi assim que o `.exe` que acompanha o projeto foi feito:
-
 ```sh
 sudo apt install gcc-mingw-w64-x86-64      # compilador de recursos (ícone)
 pip install ziglang cargo-zigbuild
 rustup target add x86_64-pc-windows-gnu
 cargo zigbuild --release --target x86_64-pc-windows-gnu
-python3 conferir-exe.py target/x86_64-pc-windows-gnu/release/doppel-remover.exe
+python3 tools/check-exe.py target/x86_64-pc-windows-gnu/release/doppel-remover.exe
 ```
 
 O resultado fica em `target/x86_64-pc-windows-gnu/release/doppel-remover.exe`. Só
-distribua se o `conferir-exe.py` aprovar.
+distribua se o `check-exe.py` aprovar.
 
 Não troque o `cargo zigbuild` por `cargo build` aqui. O montador do MinGW (GNU ld
 2.41, o do Ubuntu) grava ajustes de endereço errados neste programa, e o `.exe`
 cai ao abrir no Windows com o código 0xC0000005, sem mensagem. No Wine o defeito
-não aparece. A versão 2.0.0 saiu assim. Quem compila no próprio Windows, pelo
+não aparece. Quem compila no próprio Windows, pelo
 caminho do começo deste guia, não usa esse montador.
 
 ## Rodar os testes
@@ -106,10 +106,20 @@ cargo test
 
 Os testes usam só pastas temporárias e não tocam nos seus arquivos.
 
+## Licenças das bibliotecas
+
+O programa leva junto o código das bibliotecas, então os avisos de licença delas
+precisam acompanhar as cópias que você distribuir. Se mudar as dependências, refaça o
+arquivo:
+
+```sh
+python3 tools/third-party-licenses.py > THIRD-PARTY-LICENSES.txt
+```
+
 ## Problemas comuns
 
 - `linker 'link.exe' not found` (Windows): faltam as ferramentas de C++ do passo 1.
 - `linker 'cc' not found` (Linux): falta o compilador C do passo 1.
 - `requires rustc 1.95`: rode `rustup update`.
-- Aviso ".exe sem ícone nem manifesto": o compilador de recursos do Windows não
+- Aviso ".exe without icon or manifest": o compilador de recursos do Windows não
   foi encontrado. O programa funciona, só fica sem ícone.

@@ -1,215 +1,221 @@
-# Doppelganger Remover: manual de operação
+# Doppelganger Remover: user manual
 
-## Abrir
+**English** | [Português](MANUAL.pt-BR.md)
 
-No Windows, dê dois cliques em `doppel-remover.exe`. Na primeira vez pode aparecer "O
-Windows protegeu o computador", porque o programa não é assinado: clique em "Mais
-informações" e em "Executar assim mesmo".
+Author: [Lucas José Bernardi](https://carreira.bernardi.inf.br/)
 
-No Linux, rode `./doppel-remover` na pasta do programa. Se der erro de permissão, rode
-antes `chmod +x doppel-remover`.
+## Opening the program
 
-O comando se chama `doppel-remover` nos dois sistemas. Até a versão 2.1 era
-`duplicados`: se você tinha copiado esse arquivo para outra pasta ou criado um
-atalho, troque pelo novo. O tema escolhido antes é mantido.
+On Windows, double-click `doppel-remover.exe`. The first time, "Windows protected your
+PC" may appear, because the program is not signed: click "More info" and then "Run
+anyway".
 
-## Passo a passo na janela
+On Linux, run `./doppel-remover` in the program's folder. If you get a permission
+error, first run `chmod +x doppel-remover`.
 
-1. Clique em **Escolher…** ou digite o caminho no campo Pasta.
-2. Clique em **Procurar**. As subpastas entram na busca. **Cancelar** interrompe
-   a qualquer momento.
-3. Marque o que quer apagar, um a um ou com **Selecionar todos**.
-4. Clique em **Apagar marcados** e confirme.
+The command is called `doppel-remover` on both systems. Up to version 2.1 it was
+`duplicados`: if you copied that file to another folder or created a shortcut, replace
+it with the new one.
 
-Os arquivos iguais aparecem em grupos, começando pelos que liberam mais espaço. A
-seta abre e fecha o grupo. A caixa na linha do grupo marca as cópias e deixa de
-fora o arquivo sugerido. Com o teclado, as setas andam na lista e a barra de
-espaço marca.
+## Step by step in the window
 
-### Selecionar todos
+1. Click **Browse…** or type the path in the Folder field.
+2. Click **Search**. Subfolders are included. **Cancel** stops the search at any time.
+3. Select what you want to delete, one by one or with **Select all except**.
+4. Click the delete button and confirm.
 
-Os dois botões valem de uma vez para todos os grupos encontrados, inclusive os que
-não estão aparecendo na tela. Eles diferem no arquivo que fica desmarcado:
+Identical files appear in groups, starting with the ones that free the most space. The
+arrow expands and collapses a group. The checkbox on the group row selects the copies
+and leaves out the suggested file. With the keyboard, the arrows move in the list and
+the space bar selects.
 
-- **o mais antigo**: fica o de data mais antiga, seja qual for o nome. Se as datas
-  empatarem, fica o de nome original.
-- **o original**: fica o de nome sem marca de cópia. Se o nome não decidir, fica o
-  mais antigo.
+### Select all
 
-A diferença aparece quando a cópia tem data anterior à do original. No grupo
-abaixo, "o mais antigo" mantém `foto (1).jpg`, e "o original" mantém `foto.jpg`.
+The two buttons apply to every group at once, including those not visible on the
+screen. They differ in which file is left out:
 
-| Arquivo | Modificado |
+- **the oldest**: keeps the file with the oldest date, whatever its name. If the dates
+  tie, keeps the one with the original name.
+- **the original**: keeps the file whose name has no copy mark. If the names do not
+  decide, keeps the oldest.
+
+The difference shows when the copy has an earlier date than the original. In the group
+below, "the oldest" keeps `photo (1).jpg` and "the original" keeps `photo.jpg`.
+
+| File | Modified |
 |---|---|
-| foto.jpg | 15/11/2023 |
-| foto (1).jpg | 14/11/2023 |
+| photo.jpg | 2023-11-15 |
+| photo (1).jpg | 2023-11-14 |
 
-A coluna Observação mostra os dois: "Sugerido" é o original, com o motivo, e "Mais
-antigo" aparece quando é outro arquivo. Depois de selecionar todos você pode mudar
-as marcas à mão. O programa só não deixa marcar o grupo inteiro: para apagar o
-arquivo que sobrou, desmarque outro do mesmo grupo antes.
+The Note column shows both: "Suggested" is the original, with the reason, and "Oldest"
+appears when that is a different file. After selecting all you can still change the
+checkboxes by hand. The program only refuses to select a whole group: to delete the
+file that was left, clear another one in the same group first.
 
-### Pastas vazias
+### Empty folders
 
-Marque **Procurar pastas vazias** antes de clicar em Procurar. As pastas
-encontradas aparecem no começo da lista, cada uma com sua caixa, e surge acima dos
-botões a caixa **Marcar todas as pastas vazias**. Sem essa opção, nada disso
-aparece.
+Turn on **Find empty folders** before clicking Search. The folders found appear at the
+top of the list, each with its checkbox, and the **Select all empty folders** checkbox
+appears above the buttons. Without that option, none of this is shown.
 
-Uma pasta conta como vazia quando não tem nenhum arquivo, nem nas subpastas. Se ela
-só tem dentro outras pastas vazias, aparece uma vez, no nível mais alto, com o
-número de subpastas na coluna Observação. Remover a de cima leva junto as de
-dentro.
+A folder counts as empty when it has no files, not even in its subfolders. If it only
+contains other empty folders, it appears once, at the highest level, with the number of
+subfolders in the Note column. Removing the top one also removes those inside it.
 
-Não contam como vazias:
+These do not count as empty:
 
-- a pasta que você escolheu para a busca;
-- pastas com arquivo oculto, como `desktop.ini`, mesmo que o Explorador as mostre
-  sem nada;
-- pastas com arquivo de 0 byte, link, item sem permissão de leitura ou só na nuvem.
+- the folder you chose for the search;
+- folders with a hidden file, such as `desktop.ini`, even if Explorer shows nothing in
+  them;
+- folders with a 0-byte file, a link, an item you have no permission to read or an item
+  that is only in the cloud.
 
-Aqui podem ser marcadas todas. Os botões "Selecionar todos, menos" valem só para os
-arquivos, e **Desmarcar todos** limpa os dois. A remoção confere de novo se a pasta
-está vazia e, se não estiver, ela fica no lugar e aparece nos avisos. Pastas que
-ficarem vazias depois de apagar duplicados aparecem na próxima busca.
+Here you can select all of them. The "Select all except" buttons apply only to files,
+and **Clear all** clears both. Before removing a folder, the program checks again that
+it is empty. If it is not, it stays in place and is listed in the warnings. Folders that
+become empty after you delete duplicates appear in the next search.
 
-### Tema
+### Settings
 
-O campo **Tema**, no alto à direita, tem Automático, Claro e Escuro. Automático
-segue o sistema operacional. A escolha vale para as próximas aberturas e fica em
-`%APPDATA%\doppel-remover\tema.txt` no Windows e `~/.config/doppel-remover/tema.txt` no
-Linux. O modo terminal usa as cores do próprio terminal.
+The **Settings** button, at the top right, opens the menu with:
 
-### Miniaturas
+- **Language**: English or Português (Brasil). It also changes the format of dates and
+  numbers.
+- **Window theme**: Automatic, Light or Dark. Automatic follows the operating system.
+  The terminal mode uses the terminal's own colors.
 
-Imagens mostram uma miniatura ao lado do nome. Pare o mouse sobre ela para ver
-maior. Os formatos são JPG, PNG, GIF, WebP, BMP, TIFF e ICO. Fotos HEIC (iPhone),
-RAW e SVG entram na busca normalmente, mas sem miniatura. Um "?" indica imagem
-corrompida ou grande demais.
+Changes take effect immediately, in the window and in `--cli`, and are saved in
+`%APPDATA%\doppel-remover\settings.txt` on Windows and
+`~/.config/doppel-remover/settings.txt` on Linux. The theme chosen in earlier versions
+is kept.
 
-### Abrir um arquivo
+### Thumbnails
 
-O link **Abrir**, em cada linha, abre o arquivo no programa padrão do sistema. Dois
-cliques na linha fazem o mesmo.
+Images show a thumbnail next to the name. Rest the mouse on it to see it larger. The
+formats are JPG, PNG, GIF, WebP, BMP, TIFF and ICO. HEIC (iPhone), RAW and SVG files are
+searched normally, but have no thumbnail. A "?" means the image is damaged or too large.
 
-Abrir um programa ou script é o mesmo que executá-lo. Por isso, só documentos,
-imagens, áudio, vídeo e compactados comuns abrem direto. Para qualquer outro tipo,
-o programa pergunta antes. Na dúvida, responda "Não".
+### Opening a file
 
-### Opções
+The **Open** link on each row opens the file in the system's default program, or the
+folder in the file manager. Double-clicking the row does the same.
 
-- **Incluir arquivos e pastas ocultos**: desligada, ignora itens ocultos e os que
-  começam com ponto. O total ignorado aparece no fim da busca.
-- **Incluir arquivos vazios**: desligada, porque todo arquivo vazio é igual a outro.
-- **Mandar para a Lixeira**: ligada. Desligada, a exclusão é definitiva.
+Opening a program or script means running it. For that reason only common documents,
+images, audio, video and archives open directly. For any other type, the program asks
+first. If in doubt, answer "No".
 
-- **Procurar pastas vazias**: desligada.
+### Options
 
-As opções de busca valem a partir da próxima vez que você clicar em Procurar.
+- **Include hidden files and folders**: off by default, which skips hidden items and
+  those whose name starts with a dot. The number skipped appears when the search ends.
+- **Include empty files**: off by default, because every empty file is identical to any
+  other.
+- **Find empty folders**: off by default.
+- **Move to the Recycle Bin** (Trash on Linux): on by default. When off, deletion is
+  permanent.
 
-## Modo terminal (--cli)
+The search options apply the next time you click Search.
+
+## Terminal mode (--cli)
 
 ```
 doppel-remover --cli
-doppel-remover --cli PASTA
+doppel-remover --cli FOLDER
 ```
 
-![Modo terminal](docs/terminal.png)
+![Terminal mode](docs/terminal.png)
 
-No Linux, ele roda no terminal em que foi chamado. No Windows, abre uma janela de
-terminal própria.
+On Linux it runs in the terminal it was started from. On Windows it opens a terminal
+window of its own.
 
-Sem uma pasta no comando, ele começa pela tela de escolha. Digite o caminho ou
-entre nas pastas com as setas e Enter (ou com o mouse), depois use F5 para
-procurar.
+Without a folder in the command, it starts on the folder screen. Type the path or go
+into the folders with the arrows and Enter (or with the mouse), then press F5 to search.
 
-| Tecla | Ação |
+| Key | Action |
 |---|---|
-| Setas, PgUp, PgDn, Home, End | andar na lista |
-| Espaço | marcar ou desmarcar |
-| Enter | abrir ou fechar o grupo |
-| F3 ou t | selecionar todos, menos o mais antigo |
-| F4 ou g | selecionar todos, menos o original |
-| F7 ou m | marcar todas as pastas vazias, se foram procuradas |
-| F6 ou n | desmarcar todos |
-| F9 ou Del | apagar os marcados |
-| o | abrir o arquivo no programa padrão |
-| v | ver a imagem em tamanho maior |
-| F2 ou p | escolher a pasta |
-| F5 ou r | procurar |
-| F8 ou l | ligar ou desligar a Lixeira |
-| h, z | incluir ocultos, incluir arquivos vazios |
-| e | procurar pastas vazias |
-| a | ver os avisos |
-| Esc | cancelar o trabalho em andamento |
-| F1 ou ? | ajuda |
-| F10 ou q | sair |
+| Arrows, PgUp, PgDn, Home, End | move in the list |
+| Space | select or clear |
+| Enter | expand or collapse the group |
+| F3 or t | select all except the oldest |
+| F4 or g | select all except the original |
+| F7 or m | select all empty folders, if they were searched for |
+| F6 or n | clear all |
+| F9 or Del | delete the selected items |
+| o | open the file or folder |
+| v | view the image larger |
+| F2 or p | choose the folder |
+| F5 or r | search |
+| F8 or l | turn the Recycle Bin on or off |
+| h, z | include hidden, include empty files |
+| e | find empty folders |
+| c | settings |
+| a | see the warnings |
+| Esc | cancel the work in progress |
+| F1 or ? | help |
+| F10 or q | quit |
 
-Com o mouse, clique na caixa `[ ]` para marcar, no `-` ou `+` para fechar ou abrir
-o grupo, em `[abrir]`, nas opções do topo e nos botões do rodapé. A roda rola a
-lista. Se o seu terminal usar alguma tecla F para outra coisa, use a letra.
+With the mouse, click the `[ ]` box to select, the `-` or `+` to collapse or expand the
+group, `[open]`, the options at the top and the buttons at the bottom. The wheel scrolls
+the list. If your terminal uses some F key for something else, use the letter.
 
-Em terminais com 120 colunas ou mais, a imagem selecionada aparece à direita,
-desenhada com blocos coloridos. Ela dá para reconhecer a foto, não para ver
-detalhes, e precisa de um terminal com cores de 24 bits. Em terminais estreitos,
-use a tecla v.
+In terminals with 120 columns or more, the selected image appears on the right, drawn
+with colored blocks. It is enough to recognize the photo, not to see details, and it
+needs a terminal with 24-bit color. In narrow terminals, use the v key.
 
-## Como o programa decide
+## How the program decides
 
-**O que é duplicado.** Arquivos com o conteúdo inteiro igual. Isso inclui os
-metadados gravados dentro do arquivo, como EXIF de fotos e ID3 de músicas: duas
-fotos visualmente iguais com EXIF diferente não são listadas. Nome e datas não
-precisam ser iguais, porque quase sempre mudam entre cópias.
+**What is a duplicate.** Files whose whole content is identical. That includes metadata
+stored inside the file, such as EXIF in photos and ID3 in music: two photos that look
+the same but have different EXIF are not listed. Names and dates do not need to match,
+because they almost always change between copies.
 
-**O que é marca de cópia no nome.** Finais como `(1)`, `- Copia`, `- Copy`,
-`(cópia)`, e começos como `Cópia de`. Finais como `_1` só contam quando o arquivo
-sem esse final está no mesmo grupo, porque muitos nomes legítimos terminam em
-número. `Filme (1999)` não é tratado como cópia.
+**What is a copy mark in the name.** Endings such as `(1)`, `- Copy`, `- Copia`,
+`(cópia)`, and beginnings such as `Copy of`. Endings such as `_1` only count when the
+file without that ending is in the same group, because many legitimate names end in a
+number. `Movie (1999)` is not treated as a copy.
 
-**O que é mais antigo.** Vale a data de modificação e, se empatar, a de criação. A
-modificação vem primeiro porque uma cópia costuma manter a data de modificação do
-original, enquanto o Windows dá a ela uma data de criação nova. Diferenças de até
-2 segundos na modificação contam como empate, porque pendrives arredondam a hora.
+**What is older.** The modification date decides and, if it ties, the creation date.
+Modification comes first because a copy usually keeps the original's modification date,
+while Windows gives it a new creation date. Differences of up to 2 seconds in
+modification count as a tie, because USB drives round the time.
 
-**O que fica de fora.** Links simbólicos, lixeiras e pastas virtuais do sistema.
-Hardlinks (dois nomes para o mesmo arquivo) contam como um arquivo só. Arquivos do
-OneDrive que estão só na nuvem não são baixados: o programa conta quantos são e
-os lista nos avisos.
+**What is left out.** Symbolic links, recycle bins and the system's virtual folders. Hard
+links (two names for the same file) count as one file. OneDrive files that are only in
+the cloud are not downloaded: the program counts them and lists them in the warnings.
 
-## Avisos
+## Warnings
 
-O botão **Avisos** aparece quando algum item não pôde ser lido, comparado ou
-apagado, com o motivo. Nenhum arquivo listado ali foi apagado. Causas comuns:
+The **Warnings** button appears when an item could not be read, compared or deleted, with
+the reason. No item listed there was deleted. Common causes:
 
-- *sem permissão de acesso*: o arquivo é de outro usuário ou do sistema;
-- *mudou depois da verificação*: alguém alterou o arquivo; procure de novo;
-- *não foi para a Lixeira*: pendrives e pastas de rede no Windows costumam não ter
-  Lixeira. Para apagar ali, desligue "Mandar para a Lixeira", sabendo que não há
-  como desfazer.
+- *permission denied*: the file belongs to another user or to the system;
+- *changed after the scan*: someone changed the file; search again;
+- *not moved to the Recycle Bin*: on Windows, USB drives and network folders usually have
+  no Recycle Bin. To delete there, turn off "Move to the Recycle Bin", knowing that it
+  cannot be undone.
 
-## Cuidados
+## Precautions
 
-Evite pastas do sistema ou de programas instalados, onde cópias costumam ser
-necessárias. O programa pergunta antes de procurar nelas. Se um atalho ou outro
-programa apontar para um arquivo apagado, ele deixa de encontrar o arquivo.
+Avoid system folders and folders of installed programs, where copies are often needed.
+The program asks before searching them. If a shortcut or another program points to a
+deleted file, it will no longer find it.
 
-Alguns programas criam pastas vazias de propósito e esperam encontrá-las. Em pastas
-de programas, jogos ou projetos, confira antes de marcar todas.
+Some programs create empty folders on purpose and expect to find them. In folders of
+programs, games or projects, check before selecting all.
 
-No OneDrive, apagar um arquivo no computador também apaga na nuvem e nos outros
-aparelhos ligados à conta. O programa lembra disso ao pedir a confirmação. Para
-comparar também os arquivos que estão só na nuvem, clique na pasta com o botão
-direito no Explorador, escolha "Sempre manter neste dispositivo", espere baixar e
-procure de novo.
+In OneDrive, deleting a file on the computer also deletes it from the cloud and from the
+other devices linked to the account. The program reminds you of this when it asks for
+confirmation. To also compare files that are only in the cloud, right-click the folder in
+Explorer, choose "Always keep on this device", wait for the download and search again.
 
-## Problemas comuns
+## Troubleshooting
 
-- **O programa fechou com erro.** Ele mostra uma mensagem e grava os detalhes em
-  `doppel-remover-erro.txt`, na pasta do programa. Se não puder gravar ali, usa a
-  pasta temporária (`%TEMP%` no Windows). A mensagem diz o caminho.
-- **A janela não abre.** Ela precisa de OpenGL, que pode faltar em máquinas
-  virtuais ou em acesso remoto. Use `doppel-remover --cli`.
-- **Escolher… não faz nada no Linux.** Falta o seletor de pastas do sistema
-  (`xdg-desktop-portal` ou `zenity`). Digite o caminho no campo.
-- **Quadradinhos no lugar de letras.** A janela não tem as letras de alguns
-  idiomas, como chinês e japonês. O arquivo é tratado normalmente.
+- **The program closed with an error.** It shows a message and saves the details in
+  `doppel-remover-error.txt`, in the program's folder. If it cannot write there, it uses
+  the temporary folder (`%TEMP%` on Windows). The message shows the path.
+- **The window does not open.** It needs OpenGL, which may be missing on virtual machines
+  or remote access. Use `doppel-remover --cli`.
+- **Browse… does nothing on Linux.** The system's folder picker is missing
+  (`xdg-desktop-portal` or `zenity`). Type the path in the field.
+- **Small squares instead of letters.** The window lacks the letters of some languages,
+  such as Chinese and Japanese. The file is handled normally.

@@ -6,6 +6,7 @@ use ratatui::backend::TestBackend;
 use ratatui::Terminal;
 
 use super::*;
+use crate::idioma::{self, Idioma};
 
 struct Prova {
     tela: Tela,
@@ -30,7 +31,7 @@ impl Prova {
             fs::File::options().write(true).open(caminho).unwrap().set_modified(quando).unwrap();
         }
         let mut prova = Prova {
-            tela: Tela::nova(Some(pasta.path().to_path_buf())),
+            tela: Tela::nova(Some(pasta.path().to_path_buf()), Configuracoes::default()),
             terminal: Terminal::new(TestBackend::new(largura, altura)).unwrap(),
             pasta,
         };
@@ -114,11 +115,11 @@ fn selecionar_todos_vale_para_todos_os_grupos_mesmo_fora_da_tela() {
 #[test]
 fn rodape_cabe_em_80_colunas_e_responde_ao_mouse() {
     let mut p = Prova::nova(80, 24);
-    assert!(p.desenhar().contains("F10Sair"));
-    p.clicar("Fica antigo");
+    assert!(p.desenhar().contains("F10Quit"));
+    p.clicar("Keep oldest");
     assert_eq!(p.ficam(), [["a (1).txt"], ["b (1).txt"]]);
     let mut p = Prova::nova(120, 24);
-    p.clicar("Todos menos o original");
+    p.clicar("All but original");
     assert_eq!(p.ficam(), [["a.txt"], ["b.txt"]]);
 }
 
@@ -129,7 +130,7 @@ fn clique_na_caixa_marca_e_o_ultimo_nao_pode() {
     assert_eq!(p.ficam()[1], ["b.txt"]);
     p.clicar("[ ] b.txt");
     assert_eq!(p.ficam()[1], ["b.txt"]);
-    assert!(p.desenhar().contains("precisa ficar"));
+    assert!(p.desenhar().contains("must stay"));
     p.clicar("[x] b (1).txt");
     assert_eq!(p.ficam()[1].len(), 2);
 }
@@ -137,7 +138,7 @@ fn clique_na_caixa_marca_e_o_ultimo_nao_pode() {
 #[test]
 fn clique_fecha_o_grupo() {
     let mut p = Prova::nova(80, 24);
-    p.clicar("- [ ] 3 arquivos");
+    p.clicar("- [ ] 3 identical");
     assert!(!p.desenhar().contains("a.txt"));
     p.tecla(KeyCode::Enter);
     assert!(p.desenhar().contains("a.txt"));
@@ -149,7 +150,7 @@ fn apagar_pede_confirmacao_e_nao_e_o_padrao() {
     p.tela.sessao.lixeira = false;
     p.tecla(KeyCode::F(3));
     p.tecla(KeyCode::F(9));
-    assert!(p.desenhar().contains("DEFINITIVAMENTE"));
+    assert!(p.desenhar().contains("PERMANENTLY"));
     p.tecla(KeyCode::Enter); // "Não" vem destacado
     assert_eq!(p.no_disco().len(), 5);
 
@@ -157,9 +158,9 @@ fn apagar_pede_confirmacao_e_nao_e_o_padrao() {
     // Com a pergunta aberta, os botões de trás não respondem.
     p.clicar("F10");
     assert!(!p.tela.sair);
-    p.clicar("Sim");
+    p.clicar("Yes");
     assert_eq!(p.no_disco(), ["a (1).txt", "b (1).txt"]);
-    assert!(p.desenhar().contains("3 arquivos apagados"));
+    assert!(p.desenhar().contains("3 files deleted"));
 }
 
 #[test]
@@ -168,9 +169,9 @@ fn seletor_de_pasta() {
     fs::create_dir(p.pasta.path().join("Subpasta")).unwrap();
     p.tecla(KeyCode::F(2));
     p.clicar("Subpasta/");
-    p.clicar("F5 Procurar aqui");
+    p.clicar("F5 Search here");
     assert!(p.tela.sessao.pasta.ends_with("Subpasta"));
-    assert!(p.desenhar().contains("Nenhum duplicado"));
+    assert!(p.desenhar().contains("No duplicates"));
 }
 
 #[test]
@@ -182,7 +183,7 @@ fn todas_as_telas_cabem_em_qualquer_tamanho() {
         p.tela.sessao.opcoes.pastas_vazias = true;
         p.tecla(KeyCode::F(5));
         p.tela.sessao.avisos.push(("/x/y".into(), "motivo".into()));
-        for codigo in [KeyCode::F(1), KeyCode::F(2), KeyCode::Char('a')] {
+        for codigo in [KeyCode::F(1), KeyCode::F(2), KeyCode::Char('a'), KeyCode::Char('c')] {
             p.tecla(codigo);
             p.tela.dialogo = None;
         }
@@ -203,8 +204,8 @@ fn abrir_programa_pergunta_antes() {
         fs::write(p.pasta.path().join(nome), "MZ programa").unwrap();
     }
     p.tecla(KeyCode::F(5));
-    p.clicar("[abrir]"); // o maior grupo vem primeiro
-    assert!(p.desenhar().contains("EXECUTÁ-LO"));
+    p.clicar("[open]"); // o maior grupo vem primeiro
+    assert!(p.desenhar().contains("RUN IT"));
     p.tecla(KeyCode::Enter); // "Não" vem destacado
     assert!(p.tela.sessao.pergunta.is_none());
 }
@@ -216,16 +217,16 @@ fn pastas_vazias_so_aparecem_se_pedidas() {
     fs::create_dir(p.pasta.path().join("nova")).unwrap();
     p.tela.sessao.lixeira = false;
     p.tecla(KeyCode::F(5));
-    assert!(!p.desenhar().contains("vazia"));
+    assert!(!p.desenhar().contains("empty"));
     assert!(!p.desenhar().contains("F7"));
     p.tecla(KeyCode::F(7));
-    assert!(p.desenhar().contains("procure de novo"));
+    assert!(p.desenhar().contains("search again"));
 
-    p.clicar("[ ] Pastas (e)");
+    p.clicar("[ ] Folders (e)");
     assert!(!p.desenhar().contains("F7"), "só vale depois de procurar");
     p.tecla(KeyCode::F(5));
     let desenho = p.desenhar();
-    assert!(desenho.contains("- [ ] 2 pastas vazias") && desenho.contains("F10Sair"), "{desenho}");
+    assert!(desenho.contains("- [ ] 2 empty folders") && desenho.contains("F10Quit"), "{desenho}");
 
     // Selecionar todos os duplicados não mexe nas pastas, e vice-versa.
     p.tecla(KeyCode::F(3));
@@ -235,22 +236,59 @@ fn pastas_vazias_so_aparecem_se_pedidas() {
     assert_eq!((p.tela.sessao.marcados().0, p.tela.sessao.pastas_marcadas()), (0, 2));
 
     p.clicar("[x] nova/");
-    assert!(p.desenhar().contains("[-] 2 pastas vazias"));
+    assert!(p.desenhar().contains("[-] 2 empty folders"));
     p.clicar("- [-]");
     assert!(!p.desenhar().contains("velha/"));
     p.tecla(KeyCode::Enter);
     p.tecla(KeyCode::F(9));
-    assert!(p.desenhar().contains("1 pasta vazia DEFINITIVAMENTE"));
-    p.clicar("Sim");
-    assert!(p.desenhar().contains("1 pasta removida."));
+    assert!(p.desenhar().contains("delete 1 empty folder?"));
+    p.clicar("Yes");
+    assert!(p.desenhar().contains("1 folder removed."));
     assert_eq!(p.no_disco().len(), 6); // cinco arquivos e "nova"
 }
 
 #[test]
-fn a_ajuda_cabe_em_24_linhas() {
+fn a_ajuda_cabe_em_24_linhas_nos_dois_idiomas() {
+    for (idioma, fim) in [(Idioma::Ingles, "scrolls the list."), (Idioma::Portugues, "rola a lista.")] {
+        idioma::usar(idioma);
+        let mut p = Prova::nova(80, 24);
+        p.tecla(KeyCode::F(1));
+        let desenho = p.desenhar();
+        assert!(desenho.contains(fim), "{desenho}");
+    }
+}
+
+#[test]
+fn em_portugues_o_topo_e_o_rodape_tambem_cabem_em_80_colunas() {
+    idioma::usar(Idioma::Portugues);
     let mut p = Prova::nova(80, 24);
-    p.tecla(KeyCode::F(1));
-    assert!(p.desenhar().contains("rola a lista."));
+    p.tela.sessao.opcoes.pastas_vazias = true;
+    p.tela.sessao.avisos.push(("/x".into(), "motivo".into()));
+    assert!(p.desenhar().contains("Avisos (1)"));
+    p.tecla(KeyCode::F(5));
+    assert!(p.desenhar().contains("F10Sair"));
+    p.tecla(KeyCode::F(3));
+    p.tecla(KeyCode::F(9));
+    assert!(p.desenhar().contains("Mandar 3 arquivos"));
+    p.tecla(KeyCode::Char('y')); // em português a tecla é S
+    assert!(p.tela.sessao.pergunta.is_some());
+}
+
+#[test]
+fn configuracoes_trocam_o_idioma_na_hora() {
+    let mut p = Prova::nova(80, 24);
+    p.clicar("Settings (c)");
+    assert!(p.desenhar().contains("< English >"));
+    p.tecla(KeyCode::Right);
+    let desenho = p.desenhar();
+    assert!(desenho.contains("< Português (Brasil) >") && desenho.contains("Tema da janela"));
+    assert!(desenho.contains("arquivos iguais") && desenho.contains("Lucas José Bernardi"));
+    p.clicar("Tema da janela");
+    assert_eq!(p.tela.sessao.config.tema, crate::tema::Tema::Claro);
+    p.tecla(KeyCode::Up);
+    p.tecla(KeyCode::Left);
+    p.clicar("[ Close ]");
+    assert!(p.tela.dialogo.is_none() && p.desenhar().contains("identical files"));
 }
 
 #[test]
@@ -279,5 +317,5 @@ fn mostra_a_imagem_selecionada() {
     p.tecla(KeyCode::Esc);
     p.tecla(KeyCode::End); // outro grupo, que não é imagem
     p.tecla(KeyCode::Char('v'));
-    assert!(p.desenhar().contains("não é uma imagem"));
+    assert!(p.desenhar().contains("is not an image"));
 }
