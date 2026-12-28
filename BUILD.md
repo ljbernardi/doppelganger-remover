@@ -62,7 +62,7 @@ To add it to the applications menu:
 
 ```sh
 mkdir -p ~/.local/share/applications ~/.local/share/icons
-cp recursos/icone.png ~/.local/share/icons/doppel-remover.png
+cp resources/icon.png ~/.local/share/icons/doppel-remover.png
 cat > ~/.local/share/applications/doppel-remover.desktop <<END
 [Desktop Entry]
 Type=Application

@@ -1,4 +1,4 @@
-# Embute o runtime do Visual C++ no .exe, para ele abrir em qualquer Windows
-# sem instalar mais nada. Vale só para a compilação com o MSVC.
+# Builds the Visual C++ runtime into the .exe, so it opens on any Windows without
+# installing anything else. Only applies when compiling with MSVC.
 [target.'cfg(all(windows, target_env = "msvc"))']
 rustflags = ["-C", "target-feature=+crt-static"]

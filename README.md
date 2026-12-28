@@ -1,4 +1,4 @@
-# Doppelganger Remover
+# <img src="resources/icon.png" width="48" align="top" alt=""> Doppelganger Remover
 
 **English** | [Português](README.pt-BR.md)
 
@@ -10,9 +10,14 @@ empty folders. Runs on Windows and Linux, in a window or inside the terminal.
 
 ## Getting started
 
-Build the program by following [the build guide](BUILD.md). The result is a single
-file that needs no installation. Open `doppel-remover.exe` (Windows) or
+Download the program from the [latest release](https://github.com/ljbernardi/doppelganger-remover/releases/latest):
+`doppel-remover-windows.zip` or `doppel-remover-linux.tar.gz`. It is a single file that
+needs no installation. Extract it, open `doppel-remover.exe` (Windows) or
 `doppel-remover` (Linux), choose a folder and click Search.
+
+The `.exe` is not signed, so Windows may show "Windows protected your PC" the first
+time. Click "More info" and then "Run anyway". If you prefer to compile it yourself,
+follow [the build guide](BUILD.md).
 
 ```
 doppel-remover                    opens the window
@@ -41,25 +46,24 @@ to change the language, or press `c` in the terminal.
 | File | Purpose |
 |---|---|
 | `src/main.rs` | reads the options and picks the interface |
-| `src/motor.rs` | finds the duplicates and the empty folders |
-| `src/escolha.rs` | decides which file in each group stays |
-| `src/exclusao.rs` | deletes safely |
-| `src/sessao.rs` | state and rules shared by both interfaces |
-| `src/janela.rs` | window, with [egui](https://github.com/emilk/egui) |
+| `src/engine.rs` | finds the duplicates and the empty folders |
+| `src/choice.rs` | decides which file in each group stays |
+| `src/deletion.rs` | deletes safely |
+| `src/session.rs` | state and rules shared by both interfaces |
+| `src/window.rs` | window, with [egui](https://github.com/emilk/egui) |
 | `src/terminal.rs` | `--cli` mode, with [ratatui](https://ratatui.rs) |
-| `src/miniatura.rs` | reads and shrinks images in the background |
+| `src/thumbnail.rs` | reads and shrinks images in the background |
 | `src/config.rs` | saved settings and their menu |
-| `src/idioma.rs` | English and Portuguese texts |
-| `src/tema.rs` | light or dark window theme |
-| `src/abertura.rs` | opens files, with extra care for programs |
+| `src/language.rs` | English and Portuguese texts |
+| `src/theme.rs` | light or dark window theme |
+| `src/opening.rs` | opens files, with extra care for programs |
 | `src/console.rs` | Windows differences for messages and terminal |
-| `src/falha.rs` | shows fatal errors and saves them to a file |
-| `src/texto.rs` | numbers and dates in each language's format |
-| `src/testes*.rs` | automated tests (`cargo test`) |
+| `src/crash.rs` | shows fatal errors and saves them to a file |
+| `src/format.rs` | numbers and dates in each language's format |
+| `src/*tests.rs` | automated tests (`cargo test`) |
 
-`motor`, `escolha` and `exclusao` know nothing about the interfaces, which only draw
-what is in `sessao`, so a new rule goes in one place. Names and comments in the code
-are in Portuguese.
+`engine`, `choice` and `deletion` know nothing about the interfaces, which only draw
+what is in `session`, so a new rule goes in one place.
 
 ## Author
 

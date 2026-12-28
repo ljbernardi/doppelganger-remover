@@ -1,39 +1,39 @@
 #!/usr/bin/env python3
-"""Confere os ajustes de endereço de um .exe de 64 bits gerado no Linux.
+"""Checks the address relocations of a 64-bit .exe built on Linux.
 
-Uso: python3 tools/check-exe.py doppel-remover.exe
+Usage: python3 tools/check-exe.py doppel-remover.exe
 
-O Windows carrega o programa em um endereço sorteado e corrige os pontos listados
-no próprio arquivo. Em 64 bits todos devem ser do tipo 10. Os do tipo 3 vêm de um
-defeito do montador e corrompem o código, fazendo o programa cair ao abrir. O
-Wine não sorteia o endereço, então testar nele não revela esse problema.
+Windows loads the program at a random address and fixes the places listed in the
+file itself. In 64 bits all of them must be of type 10. Those of type 3 come from a
+linker defect and corrupt the code, making the program crash on startup. Wine does
+not randomize the address, so testing on it does not reveal this problem.
 """
 import collections
 import struct
 import sys
 
-dados = open(sys.argv[1], "rb").read()
-pe = struct.unpack_from("<I", dados, 60)[0]
-secoes, tamanho_opcional = struct.unpack_from("<H12xH", dados, pe + 6)
-opcional = pe + 24
-inicio, tamanho = struct.unpack_from("<II", dados, opcional + 112 + 5 * 8)
-for i in range(secoes):
-    s = opcional + tamanho_opcional + 40 * i
-    _, endereco, no_arquivo, posicao = struct.unpack_from("<IIII", dados, s + 8)
-    if endereco <= inicio < endereco + no_arquivo:
-        cursor = posicao + inicio - endereco
+data = open(sys.argv[1], "rb").read()
+pe = struct.unpack_from("<I", data, 60)[0]
+sections, optional_size = struct.unpack_from("<H12xH", data, pe + 6)
+optional = pe + 24
+start, size = struct.unpack_from("<II", data, optional + 112 + 5 * 8)
+for i in range(sections):
+    s = optional + optional_size + 40 * i
+    _, address, raw_size, raw_offset = struct.unpack_from("<IIII", data, s + 8)
+    if address <= start < address + raw_size:
+        cursor = raw_offset + start - address
         break
 else:
     sys.exit("ERROR: the file has no relocation table.")
 
-tipos, fim = collections.Counter(), cursor + tamanho
-while cursor < fim:
-    _, bloco = struct.unpack_from("<II", dados, cursor)
-    if bloco < 8:
+types, end = collections.Counter(), cursor + size
+while cursor < end:
+    _, block = struct.unpack_from("<II", data, cursor)
+    if block < 8:
         break
-    for (item,) in struct.iter_unpack("<H", dados[cursor + 8 : cursor + bloco]):
-        tipos[item >> 12] += 1
-    cursor += bloco
-errados = sum(n for tipo, n in tipos.items() if tipo not in (0, 10))
-print(f"{tipos[10]} good relocations, {errados} bad")
-sys.exit("ERROR: this .exe will crash on startup on Windows." if errados else 0)
+    for (entry,) in struct.iter_unpack("<H", data[cursor + 8 : cursor + block]):
+        types[entry >> 12] += 1
+    cursor += block
+bad = sum(n for kind, n in types.items() if kind not in (0, 10))
+print(f"{types[10]} good relocations, {bad} bad")
+sys.exit("ERROR: this .exe will crash on startup on Windows." if bad else 0)

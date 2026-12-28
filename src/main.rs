@@ -1,60 +1,60 @@
-//! Doppelganger Remover: encontra e apaga arquivos duplicados.
+//! Doppelganger Remover: finds and deletes duplicate files.
 //!
-//! `doppel-remover` abre a janela; `doppel-remover --cli` abre a tela de
-//! terminal.
+//! `doppel-remover` opens the window; `doppel-remover --cli` opens the terminal
+//! screen.
 //!
-//! Organização do código:
-//! - `motor`: encontra os duplicados;
-//! - `escolha`: decide qual arquivo de cada grupo fica;
-//! - `exclusao`: apaga com segurança;
-//! - `miniatura`: lê e reduz as imagens;
-//! - `abertura`: abre arquivos, com cuidado extra para programas;
-//! - `sessao`: estado e regras comuns às duas telas;
-//! - `janela` e `terminal`: as duas telas;
-//! - `config`: configurações gravadas e o menu delas;
-//! - `idioma`: textos em inglês e português;
-//! - `tema`: tema claro ou escuro da janela;
-//! - `console`: diferenças do Windows para mensagens e terminal;
-//! - `falha`: mensagem e registro de erros fatais;
-//! - `texto`: números e datas no formato de cada idioma.
+//! How the code is organized:
+//! - `engine`: finds the duplicates;
+//! - `choice`: decides which file of each group stays;
+//! - `deletion`: deletes safely;
+//! - `thumbnail`: reads and shrinks the images;
+//! - `opening`: opens files, with extra care for programs;
+//! - `session`: state and rules shared by both screens;
+//! - `window` and `terminal`: the two screens;
+//! - `config`: saved settings and their menu;
+//! - `language`: texts in English and Portuguese;
+//! - `theme`: light or dark theme of the window;
+//! - `console`: Windows differences for messages and terminal;
+//! - `crash`: message and record of fatal errors;
+//! - `format`: numbers and dates in each language's format.
 
-// No Windows, marca o programa como "de janela": ele abre sem nenhum console
-// atrás. O modo --cli cria o próprio console (veja console.rs).
+// On Windows, marks the program as "windowed": it opens without a console
+// behind it. The --cli mode creates its own console (see console.rs).
 #![windows_subsystem = "windows"]
 
-mod abertura;
+mod choice;
 mod config;
 mod console;
-mod escolha;
-mod exclusao;
-mod idioma;
-mod falha;
-mod janela;
-mod miniatura;
-mod motor;
-mod sessao;
-mod tema;
+mod crash;
+mod deletion;
+mod engine;
+mod format;
+mod language;
+mod opening;
+mod session;
 mod terminal;
-mod texto;
+mod theme;
+mod thumbnail;
+mod window;
 
 #[cfg(test)]
-mod testes;
+mod tests;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use config::Configuracoes;
-use idioma::{t, tf};
+use config::Settings;
+use language::{t, tf};
 
-/// Nome mostrado para a pessoa.
-const NOME: &str = "Doppelganger Remover";
-const AUTOR: &str = env!("CARGO_PKG_AUTHORS");
-const SITE_DO_AUTOR: &str = env!("CARGO_PKG_HOMEPAGE");
-/// Nome do executável, da pasta de configurações e do arquivo de erros. Vem do
-/// Cargo.toml.
-const COMANDO: &str = env!("CARGO_PKG_NAME");
+/// Name shown to the user.
+const NAME: &str = "Doppelganger Remover";
+const AUTHOR: &str = env!("CARGO_PKG_AUTHORS");
+const AUTHOR_SITE: &str = env!("CARGO_PKG_HOMEPAGE");
+/// Name of the executable, of the settings folder and of the error file. It
+/// comes from Cargo.toml.
+const COMMAND: &str = env!("CARGO_PKG_NAME");
 
-const AJUDA_EN: &str = "\
+const HELP_EN: &str = "\
 Doppelganger Remover
 Finds and deletes duplicate files
 
@@ -69,7 +69,7 @@ With no options, opens the window.
 
 Author: Lucas José Bernardi - https://carreira.bernardi.inf.br/";
 
-const AJUDA_PT: &str = "\
+const HELP_PT: &str = "\
 Doppelganger Remover
 Encontra e apaga arquivos duplicados
 
@@ -85,49 +85,40 @@ Sem opções, abre a janela.
 Autor: Lucas José Bernardi - https://carreira.bernardi.inf.br/";
 
 fn main() -> ExitCode {
-    falha::preparar();
-    // Antes de tudo, porque define o idioma das mensagens abaixo.
-    let config = Configuracoes::carregar();
-    let ajuda = t(AJUDA_EN, AJUDA_PT);
+    crash::prepare();
+    // Before anything else, because it sets the language of the messages below.
+    let config = Settings::load();
+    let help = t(HELP_EN, HELP_PT);
     let mut cli = false;
-    let mut pasta: Option<PathBuf> = None;
-    for argumento in std::env::args_os().skip(1) {
-        match argumento.to_str() {
+    let mut folder: Option<PathBuf> = None;
+    for arg in std::env::args_os().skip(1) {
+        match arg.to_str() {
             Some("--cli") => cli = true,
             Some("-h" | "--help") => {
-                console::informar(ajuda);
+                console::inform(help);
                 return ExitCode::SUCCESS;
             }
             Some("-V" | "--version") => {
-                console::informar(concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION")));
+                console::inform(concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION")));
                 return ExitCode::SUCCESS;
             }
-            Some(opcao) if opcao.starts_with('-') => {
-                console::erro(&tf!(
-                    "Unknown option: {opcao}\n\n{ajuda}",
-                    "Opção desconhecida: {opcao}\n\n{ajuda}"
-                ));
+            Some(option) if option.starts_with('-') => {
+                console::error(&tf!("Unknown option: {option}\n\n{help}", "Opção desconhecida: {option}\n\n{help}"));
                 return ExitCode::from(2);
             }
-            _ if pasta.is_some() => {
-                console::erro(&tf!(
-                    "Give only one folder.\n\n{ajuda}",
-                    "Informe uma pasta só.\n\n{ajuda}"
-                ));
+            _ if folder.is_some() => {
+                console::error(&tf!("Give only one folder.\n\n{help}", "Informe uma pasta só.\n\n{help}"));
                 return ExitCode::from(2);
             }
-            _ => pasta = Some(argumento.into()),
+            _ => folder = Some(arg.into()),
         }
     }
 
-    let resultado =
-        falha::proteger(|| {
-            if cli { terminal::abrir(pasta, config) } else { janela::abrir(pasta, config) }
-        });
-    match resultado {
+    let result = crash::protect(|| if cli { terminal::open(folder, config) } else { window::open(folder, config) });
+    match result {
         Ok(()) => ExitCode::SUCCESS,
-        Err(motivo) => {
-            falha::avisar(&motivo);
+        Err(reason) => {
+            crash::notify(&reason);
             ExitCode::FAILURE
         }
     }

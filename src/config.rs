@@ -1,201 +1,200 @@
-//! Configurações do programa, gravadas em um arquivo de texto.
+//! Program settings, saved in a text file.
 //!
-//! As duas telas montam o menu de configurações a partir de [`Ajuste`]. Para
-//! acrescentar uma opção:
-//! 1. crie o campo em [`Configuracoes`], com leitura e gravação;
-//! 2. crie o item em [`Ajuste`] e responda por ele nos métodos abaixo.
+//! Both screens build the settings menu from [`Setting`]. To add an option:
+//! 1. create the field in [`Settings`], and load and save it;
+//! 2. create the item in [`Setting`] and handle it in the methods below.
 //!
-//! Não é preciso mexer no desenho da janela nem no do terminal.
+//! The drawing code of the window and of the terminal needs no change.
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::idioma::{self, t, Idioma};
-use crate::tema::Tema;
+use crate::language::{self, t, Language};
+use crate::theme::Theme;
 
-/// Nomes de pasta usados até hoje, do mais novo para o mais antigo. Até a versão
-/// 2.2 havia só o tema, em um arquivo próprio.
-const PASTAS_DO_TEMA: [&str; 2] = [crate::COMANDO, "duplicados"];
+/// Folder names used so far, newest first. Up to version 2.2 there was only the
+/// theme, in a file of its own.
+const THEME_FOLDERS: [&str; 2] = [crate::COMMAND, "duplicados"];
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Configuracoes {
-    pub idioma: Idioma,
-    pub tema: Tema,
-    /// Linhas que esta versão não conhece. São devolvidas ao gravar, para uma
-    /// versão antiga não apagar as opções de uma mais nova.
-    outras: Vec<String>,
-    /// None: não grava (nos testes e se o sistema não disser onde gravar).
-    arquivo: Option<PathBuf>,
+pub struct Settings {
+    pub lang: Language,
+    pub theme: Theme,
+    /// Lines this version does not know. They are written back on save, so an
+    /// old version does not erase the options of a newer one.
+    others: Vec<String>,
+    /// None: do not save (in tests, and if the system does not say where to
+    /// save).
+    file: Option<PathBuf>,
 }
 
-/// Item do menu de configurações.
+/// Item of the settings menu.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Ajuste {
-    Idioma,
-    Tema,
+pub enum Setting {
+    Language,
+    Theme,
 }
 
-impl Ajuste {
-    pub const TODOS: [Ajuste; 2] = [Ajuste::Idioma, Ajuste::Tema];
+impl Setting {
+    pub const ALL: [Setting; 2] = [Setting::Language, Setting::Theme];
 
-    pub fn titulo(self) -> &'static str {
+    pub fn title(self) -> &'static str {
         match self {
-            Ajuste::Idioma => t("Language", "Idioma"),
-            Ajuste::Tema => t("Window theme", "Tema da janela"),
+            Setting::Language => t("Language", "Idioma"),
+            Setting::Theme => t("Window theme", "Tema da janela"),
         }
     }
 
-    /// Nomes das escolhas possíveis.
-    pub fn opcoes(self) -> Vec<&'static str> {
+    /// Names of the possible choices.
+    pub fn options(self) -> Vec<&'static str> {
         match self {
-            Ajuste::Idioma => Idioma::TODOS.map(Idioma::nome).to_vec(),
-            Ajuste::Tema => Tema::TODOS.map(Tema::nome).to_vec(),
+            Setting::Language => Language::ALL.map(Language::name).to_vec(),
+            Setting::Theme => Theme::ALL.map(Theme::name).to_vec(),
         }
     }
 }
 
-impl Configuracoes {
-    /// Lê as configurações da pessoa e passa a usar o idioma escolhido.
-    pub fn carregar() -> Configuracoes {
-        let config = pasta_do_usuario().map(|base| Self::ler(&base)).unwrap_or_default();
-        idioma::usar(config.idioma);
+impl Settings {
+    /// Loads the user's settings and switches to the chosen language.
+    pub fn load() -> Settings {
+        let config = user_config_folder().map(|base| Self::read(&base)).unwrap_or_default();
+        language::set_current(config.lang);
         config
     }
 
-    /// `base` é a pasta de configurações do usuário. Arquivo ausente ou valor
-    /// desconhecido vira o padrão.
-    pub fn ler(base: &Path) -> Configuracoes {
-        let arquivo = base.join(crate::COMANDO).join("settings.txt");
-        let texto = fs::read_to_string(&arquivo).unwrap_or_default();
-        let mut config = Configuracoes { arquivo: Some(arquivo), ..Default::default() };
-        let mut tema = None;
-        for linha in texto.lines() {
-            let (chave, valor) = linha.split_once('=').unwrap_or((linha, ""));
-            let valor = valor.trim();
-            match chave.trim() {
+    /// `base` is the user's settings folder. A missing file or an unknown value
+    /// becomes the default.
+    pub fn read(base: &Path) -> Settings {
+        let file = base.join(crate::COMMAND).join("settings.txt");
+        let text = fs::read_to_string(&file).unwrap_or_default();
+        let mut config = Settings { file: Some(file), ..Default::default() };
+        let mut theme = None;
+        for row in text.lines() {
+            let (key, value) = row.split_once('=').unwrap_or((row, ""));
+            let value = value.trim();
+            match key.trim() {
                 "language" => {
-                    let achado = Idioma::TODOS.into_iter().find(|i| i.codigo() == valor);
-                    config.idioma = achado.unwrap_or_default();
+                    let found = Language::ALL.into_iter().find(|i| i.code() == value);
+                    config.lang = found.unwrap_or_default();
                 }
-                "theme" => tema = Some(Tema::de_codigo(valor).unwrap_or_default()),
+                "theme" => theme = Some(Theme::from_code(value).unwrap_or_default()),
                 "" => {}
-                _ => config.outras.push(linha.to_string()),
+                _ => config.others.push(row.to_string()),
             }
         }
-        config.tema = tema.or_else(|| tema_antigo(base)).unwrap_or_default();
+        config.theme = theme.or_else(|| old_theme(base)).unwrap_or_default();
         config
     }
 
-    fn gravar(&self) -> io::Result<()> {
-        let Some(arquivo) = &self.arquivo else { return Ok(()) };
-        if let Some(pasta) = arquivo.parent() {
-            fs::create_dir_all(pasta)?;
+    fn save(&self) -> io::Result<()> {
+        let Some(file) = &self.file else { return Ok(()) };
+        if let Some(folder) = file.parent() {
+            fs::create_dir_all(folder)?;
         }
-        let mut texto =
-            format!("language = {}\ntheme = {}\n", self.idioma.codigo(), self.tema.codigo());
-        for linha in &self.outras {
-            texto.push_str(linha);
-            texto.push('\n');
+        let mut text = format!("language = {}\ntheme = {}\n", self.lang.code(), self.theme.code());
+        for row in &self.others {
+            text.push_str(row);
+            text.push('\n');
         }
-        fs::write(arquivo, texto)
+        fs::write(file, text)
     }
 
-    /// Posição da escolha atual em [`Ajuste::opcoes`].
-    pub fn escolhida(&self, ajuste: Ajuste) -> usize {
-        let posicao = match ajuste {
-            Ajuste::Idioma => Idioma::TODOS.iter().position(|i| *i == self.idioma),
-            Ajuste::Tema => Tema::TODOS.iter().position(|t| *t == self.tema),
+    /// Position of the current choice in [`Setting::options`].
+    pub fn selected_index(&self, setting: Setting) -> usize {
+        let position = match setting {
+            Setting::Language => Language::ALL.iter().position(|i| *i == self.lang),
+            Setting::Theme => Theme::ALL.iter().position(|t| *t == self.theme),
         };
-        posicao.unwrap_or(0)
+        position.unwrap_or(0)
     }
 
-    /// Muda uma opção, já valendo, e grava.
-    pub fn escolher(&mut self, ajuste: Ajuste, opcao: usize) -> io::Result<()> {
-        match ajuste {
-            Ajuste::Idioma => {
-                self.idioma = Idioma::TODOS[opcao];
-                idioma::usar(self.idioma);
+    /// Changes an option, effective immediately, and saves it.
+    pub fn choose(&mut self, setting: Setting, option: usize) -> io::Result<()> {
+        match setting {
+            Setting::Language => {
+                self.lang = Language::ALL[option];
+                language::set_current(self.lang);
             }
-            Ajuste::Tema => self.tema = Tema::TODOS[opcao],
+            Setting::Theme => self.theme = Theme::ALL[option],
         }
-        self.gravar()
+        self.save()
     }
 }
 
-/// `%APPDATA%` no Windows, `~/.config` no Linux.
-fn pasta_do_usuario() -> Option<PathBuf> {
+/// `%APPDATA%` on Windows, `~/.config` on Linux.
+fn user_config_folder() -> Option<PathBuf> {
     if cfg!(windows) {
         return std::env::var_os("APPDATA").map(PathBuf::from);
     }
     std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
-        .or_else(|| std::env::home_dir().map(|casa| casa.join(".config")))
+        .or_else(|| std::env::home_dir().map(|home| home.join(".config")))
 }
 
-/// Tema gravado por uma versão até a 2.2.
-fn tema_antigo(base: &Path) -> Option<Tema> {
-    PASTAS_DO_TEMA.iter().find_map(|pasta| {
-        let texto = fs::read_to_string(base.join(pasta).join("tema.txt")).ok()?;
-        match texto.trim() {
-            "claro" => Some(Tema::Claro),
-            "escuro" => Some(Tema::Escuro),
-            _ => Some(Tema::Automatico),
+/// Theme saved by a version up to 2.2.
+fn old_theme(base: &Path) -> Option<Theme> {
+    THEME_FOLDERS.iter().find_map(|folder| {
+        let text = fs::read_to_string(base.join(folder).join("tema.txt")).ok()?;
+        match text.trim() {
+            "claro" => Some(Theme::Light),
+            "escuro" => Some(Theme::Dark),
+            _ => Some(Theme::Automatic),
         }
     })
 }
 
 #[cfg(test)]
-mod testes {
+mod tests {
     use super::*;
 
-    fn escrever(base: &Path, nome: &str, texto: &str) {
-        let arquivo = base.join(nome);
-        fs::create_dir_all(arquivo.parent().unwrap()).unwrap();
-        fs::write(arquivo, texto).unwrap();
+    fn write(base: &Path, name: &str, text: &str) {
+        let file = base.join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
     }
 
     #[test]
-    fn sem_arquivo_vale_ingles_e_tema_automatico() {
+    fn without_a_file_english_and_automatic_theme_apply() {
         let base = tempfile::tempdir().unwrap();
-        let config = Configuracoes::ler(base.path());
-        assert_eq!((config.idioma, config.tema), (Idioma::Ingles, Tema::Automatico));
+        let config = Settings::read(base.path());
+        assert_eq!((config.lang, config.theme), (Language::English, Theme::Automatic));
     }
 
     #[test]
-    fn grava_e_le_cada_opcao() {
+    fn saves_and_loads_each_option() {
         let base = tempfile::tempdir().unwrap();
-        for ajuste in Ajuste::TODOS {
-            for opcao in (0..ajuste.opcoes().len()).rev() {
-                let mut config = Configuracoes::ler(base.path());
-                config.escolher(ajuste, opcao).unwrap();
-                assert_eq!(Configuracoes::ler(base.path()), config);
-                assert_eq!(config.escolhida(ajuste), opcao);
+        for setting in Setting::ALL {
+            for option in (0..setting.options().len()).rev() {
+                let mut config = Settings::read(base.path());
+                config.choose(setting, option).unwrap();
+                assert_eq!(Settings::read(base.path()), config);
+                assert_eq!(config.selected_index(setting), option);
             }
         }
     }
 
     #[test]
-    fn valor_estranho_vira_padrao_e_opcao_desconhecida_e_mantida() {
+    fn odd_value_becomes_default_and_unknown_option_is_kept() {
         let base = tempfile::tempdir().unwrap();
-        let nome = "doppel-remover/settings.txt";
-        escrever(base.path(), nome, "language = xx\nfuture = 1\ntheme=dark\n");
-        let mut config = Configuracoes::ler(base.path());
-        assert_eq!((config.idioma, config.tema), (Idioma::Ingles, Tema::Escuro));
-        config.escolher(Ajuste::Idioma, 1).unwrap();
-        let texto = fs::read_to_string(base.path().join(nome)).unwrap();
-        assert_eq!(texto, "language = pt-BR\ntheme = dark\nfuture = 1\n");
+        let name = "doppel-remover/settings.txt";
+        write(base.path(), name, "language = xx\nfuture = 1\ntheme=dark\n");
+        let mut config = Settings::read(base.path());
+        assert_eq!((config.lang, config.theme), (Language::English, Theme::Dark));
+        config.choose(Setting::Language, 1).unwrap();
+        let text = fs::read_to_string(base.path().join(name)).unwrap();
+        assert_eq!(text, "language = pt-BR\ntheme = dark\nfuture = 1\n");
     }
 
     #[test]
-    fn aproveita_o_tema_das_versoes_antigas() {
+    fn reuses_the_theme_from_old_versions() {
         let base = tempfile::tempdir().unwrap();
-        escrever(base.path(), "duplicados/tema.txt", "escuro");
-        assert_eq!(Configuracoes::ler(base.path()).tema, Tema::Escuro);
-        escrever(base.path(), "doppel-remover/tema.txt", "claro");
-        assert_eq!(Configuracoes::ler(base.path()).tema, Tema::Claro);
-        escrever(base.path(), "doppel-remover/settings.txt", "theme = auto\n");
-        assert_eq!(Configuracoes::ler(base.path()).tema, Tema::Automatico);
+        write(base.path(), "duplicados/tema.txt", "escuro");
+        assert_eq!(Settings::read(base.path()).theme, Theme::Dark);
+        write(base.path(), "doppel-remover/tema.txt", "claro");
+        assert_eq!(Settings::read(base.path()).theme, Theme::Light);
+        write(base.path(), "doppel-remover/settings.txt", "theme = auto\n");
+        assert_eq!(Settings::read(base.path()).theme, Theme::Automatic);
     }
 }

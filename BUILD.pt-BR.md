@@ -65,7 +65,7 @@ Para ele aparecer no menu de aplicativos:
 
 ```sh
 mkdir -p ~/.local/share/applications ~/.local/share/icons
-cp recursos/icone.png ~/.local/share/icons/doppel-remover.png
+cp resources/icon.png ~/.local/share/icons/doppel-remover.png
 cat > ~/.local/share/applications/doppel-remover.desktop <<FIM
 [Desktop Entry]
 Type=Application

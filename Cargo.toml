@@ -1,6 +1,6 @@
 [package]
 name = "doppel-remover"
-version = "2.3.0"
+version = "2.3.1"
 authors = ["Lucas José Bernardi"]
 homepage = "https://carreira.bernardi.inf.br/"
 repository = "https://github.com/ljbernardi/doppelganger-remover"
@@ -11,26 +11,26 @@ description = "Finds and deletes duplicate files, with a window and a terminal m
 publish = false
 
 [dependencies]
-# Janela. "glow" desenha com OpenGL, presente em praticamente todo computador.
+# Window. "glow" draws with OpenGL, present on practically every computer.
 eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
 egui_extras = { version = "0.38", default-features = false }
-# Caixa "escolher pasta" do próprio sistema.
+# The system's own "choose folder" dialog.
 rfd = "0.18"
-# Modo terminal (inclui o crossterm, que lê teclado e mouse).
+# Terminal mode (includes crossterm, which reads keyboard and mouse).
 ratatui = "0.30"
 
-# Miniaturas: só os formatos comuns, todos em Rust puro.
+# Thumbnails: only the common formats, all in pure Rust.
 image = { version = "0.25", default-features = false, features = [
     "bmp", "gif", "ico", "jpeg", "png", "tiff", "webp",
 ] }
 
-# Motor.
+# Engine.
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 regex = "1"
 sha2 = "0.11"
 trash = "5.4"
 unicode-normalization = "0.1"
-# Abre um arquivo no programa padrão.
+# Opens a file in the default program.
 open = { version = "5", features = ["shellexecute-on-windows"] }
 
 [target.'cfg(windows)'.dependencies]

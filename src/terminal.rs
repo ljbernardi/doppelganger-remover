@@ -1,16 +1,16 @@
-//! Tela de terminal (--cli), no estilo do htop, desenhada com ratatui.
+//! Terminal screen (--cli), in the style of htop, drawn with ratatui.
 //!
-//! Cada desenho anota em `alvos` onde ficou cada coisa clicável. Um clique só
-//! procura a posição nessa lista, e teclas e cliques acabam no mesmo lugar:
-//! [`Tela::executar`].
+//! Each draw notes in `targets` where each clickable thing ended up. A click
+//! just looks up its position in that list, and keys and clicks end up in the
+//! same place: [`Screen::run`].
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{
-    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
-    KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton,
+    MouseEvent, MouseEventKind,
 };
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::SetTitle;
@@ -20,26 +20,26 @@ use ratatui::text::{Line, Text};
 use ratatui::widgets::{Block, Clear, Paragraph, Widget, Wrap};
 use ratatui::{DefaultTerminal, Frame};
 
-use crate::config::{Ajuste, Configuracoes};
+use crate::config::{Setting, Settings};
 use crate::console;
-use crate::idioma::{t, tf, BIN};
-use crate::miniatura::{Imagem, Miniaturas, Previa};
-use crate::motor::Fica;
-use crate::sessao::{Linha, Marca, Sessao};
-use crate::texto::{data, tamanho};
+use crate::engine::Keep;
+use crate::format::{date, size};
+use crate::language::{t, tf, BIN};
+use crate::session::{Mark, Row, Session};
+use crate::thumbnail::{Image, Preview, Thumbnails};
 
-// Cores do htop: cabeçalho verde, seleção e rodapé em ciano.
-const CABECALHO: Style = Style::new().fg(Color::Black).bg(Color::Green);
-const SELECAO: Style = Style::new().fg(Color::Black).bg(Color::Cyan);
-const TECLA: Style = Style::new().fg(Color::White).bg(Color::Black);
-const GRUPO: Style = Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD);
-const MARCADO: Style = Style::new().fg(Color::LightRed);
-const MANTER: Style = Style::new().fg(Color::LightGreen);
+// htop colors: green header, cyan selection and footer.
+const HEADER: Style = Style::new().fg(Color::Black).bg(Color::Green);
+const HIGHLIGHT: Style = Style::new().fg(Color::Black).bg(Color::Cyan);
+const KEY: Style = Style::new().fg(Color::White).bg(Color::Black);
+const GROUP: Style = Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD);
+const SELECTED: Style = Style::new().fg(Color::LightRed);
+const KEEP: Style = Style::new().fg(Color::LightGreen);
 const LINK: Style = Style::new().fg(Color::LightCyan).add_modifier(Modifier::UNDERLINED);
-const FRACO: Style = Style::new().fg(Color::DarkGray);
+const DIM: Style = Style::new().fg(Color::DarkGray);
 const NORMAL: Style = Style::new();
 
-const AJUDA_EN: &str = "\
+const HELP_EN: &str = "\
 Arrows, PgUp, PgDn, Home, End  move in the list
 Space                          select or clear
 Enter                          expand or collapse the group
@@ -61,7 +61,7 @@ Esc       cancel the work      F10 q     quit
 Mouse: click the box [ ] to select, + or - to expand and collapse
 the group, [open] and the buttons. The wheel scrolls the list.";
 
-const AJUDA_PT: &str = "\
+const HELP_PT: &str = "\
 Setas, PgUp, PgDn, Home, End   andar na lista
 Espaço                         marcar ou desmarcar
 Enter                          abrir ou fechar o grupo
@@ -84,149 +84,156 @@ Mouse: clique na caixa [ ] para marcar, no + ou - para abrir e
 fechar o grupo, [abrir] e nos botões. A roda rola a lista.";
 
 #[derive(Clone, Debug, PartialEq)]
-enum Acao {
-    Ajuda,
-    Pasta,
-    Ocultos,
-    Vazios,
-    PastasVazias,
-    Procurar,
-    MarcarTodos(Fica),
-    DesmarcarTodos,
-    Lixeira,
-    Apagar,
-    Avisos,
-    Configurar,
-    /// Passa um item das configurações para a opção seguinte.
-    Ajustar(usize),
-    SiteDoAutor,
-    Sair,
-    /// Marca a caixa de uma linha da lista.
-    Caixa(usize),
-    /// Seleciona uma linha da lista.
-    Linha(usize),
-    /// Abre o arquivo de uma linha no programa padrão.
-    Abrir(usize),
-    Ver,
-    MarcarPastas,
-    /// Abre ou fecha o grupo de uma linha da lista.
-    Dobrar(usize),
-    Barra,
-    Responder(bool),
-    /// Fecha o diálogo aberto.
-    Fechar,
-    /// No seletor de pastas: entra em uma da lista.
-    Entrar(usize),
-    /// No seletor de pastas: procura na pasta digitada.
-    Usar,
+enum Action {
+    Help,
+    Folder,
+    ToggleHidden,
+    ToggleEmptyFiles,
+    ToggleEmptyFolders,
+    RunSearch,
+    SelectAll(Keep),
+    ClearAll,
+    ToggleBin,
+    Delete,
+    Warnings,
+    OpenSettings,
+    /// Moves a settings item to its next option.
+    Adjust(usize),
+    OpenAuthorSite,
+    Quit,
+    /// Ticks the box of a list row.
+    ToggleBox(usize),
+    /// Highlights a list row.
+    Row(usize),
+    /// Opens the file of a row in the default program.
+    Open(usize),
+    View,
+    SelectFolders,
+    /// Expands or collapses the group of a list row.
+    Fold(usize),
+    Bar,
+    Answer(bool),
+    /// Closes the open dialog.
+    CloseDialog,
+    /// In the folder picker: enters one from the list.
+    EnterFolder(usize),
+    /// In the folder picker: searches the typed folder.
+    UseFolder,
 }
 
-/// Diálogo por cima da lista. A pergunta de sim ou não vem da sessão.
-enum Dialogo {
-    Ajuda,
-    /// Prévia da imagem selecionada.
-    Imagem,
-    Avisos { topo: usize },
-    /// Menu de configurações, com o item selecionado.
-    Configuracoes { escolhido: usize },
-    Seletor(Seletor),
+/// Dialog on top of the list. The yes-or-no question comes from the session.
+enum Dialog {
+    Help,
+    /// Preview of the highlighted image.
+    Image,
+    Warnings {
+        top_row: usize,
+    },
+    /// Settings menu, with the highlighted item.
+    Settings {
+        chosen: usize,
+    },
+    Picker(Picker),
 }
 
-/// Escolha de pasta: um campo de texto e a lista de subpastas.
-struct Seletor {
-    texto: String,
-    pastas: Vec<PathBuf>,
-    /// None: o cursor está no campo de texto.
-    escolhida: Option<usize>,
-    topo: usize,
+/// Folder picker: a text field and the list of subfolders.
+struct Picker {
+    text: String,
+    folders: Vec<PathBuf>,
+    /// None: the cursor is in the text field.
+    selected_index: Option<usize>,
+    top_row: usize,
 }
 
-struct Tela {
-    sessao: Sessao,
-    miniaturas: Miniaturas<Imagem>,
-    escolhida: usize,
-    topo: usize,
-    /// Quantas linhas da lista cabem na tela (medido no último desenho).
-    altura: usize,
-    dialogo: Option<Dialogo>,
-    /// Botão em destaque na pergunta: começa sempre em "Não".
-    sim: bool,
-    /// Áreas clicáveis do último desenho; as de cima ficam por último.
-    alvos: Vec<(Rect, Acao)>,
-    /// Último clique em uma linha, para reconhecer o clique duplo.
-    ultimo_clique: Option<(usize, std::time::Instant)>,
-    arrastando_barra: bool,
-    sair: bool,
+struct Screen {
+    session: Session,
+    thumbnails: Thumbnails<Image>,
+    selected_index: usize,
+    top_row: usize,
+    /// How many list rows fit on the screen (measured in the last draw).
+    height: usize,
+    dialog: Option<Dialog>,
+    /// Highlighted button in the question: always starts at "No".
+    yes: bool,
+    /// Clickable areas of the last draw; the topmost ones come last.
+    targets: Vec<(Rect, Action)>,
+    /// Last click on a row, to recognize a double click.
+    last_click: Option<(usize, std::time::Instant)>,
+    dragging_bar: bool,
+    quit: bool,
 }
 
-pub fn abrir(pasta: Option<PathBuf>, config: Configuracoes) -> Result<(), String> {
-    console::preparar_terminal()?;
-    // try_init também garante que o terminal volte ao normal se o programa cair.
-    let mut terminal = ratatui::try_init().map_err(|e| tf!("Unsupported terminal: {e}", "Terminal não suportado: {e}"))?;
+pub fn open(folder: Option<PathBuf>, config: Settings) -> Result<(), String> {
+    console::prepare_terminal()?;
+    // try_init also makes sure the terminal goes back to normal if the program
+    // crashes.
+    let mut terminal =
+        ratatui::try_init().map_err(|e| tf!("Unsupported terminal: {e}", "Terminal não suportado: {e}"))?;
     if cfg!(windows) {
-        // A janela é do programa; no Linux o título é do terminal da pessoa.
-        let _ = execute!(std::io::stdout(), SetTitle(crate::NOME));
+        // On Windows the console belongs to the program; on Linux the title belongs to the
+        // user's terminal.
+        let _ = execute!(std::io::stdout(), SetTitle(crate::NAME));
     }
     let mouse = execute!(std::io::stdout(), EnableMouseCapture);
-    let resultado = mouse.and_then(|()| Tela::nova(pasta, config).rodar(&mut terminal));
+    let result = mouse.and_then(|()| Screen::new(folder, config).run_loop(&mut terminal));
     let _ = execute!(std::io::stdout(), DisableMouseCapture);
     ratatui::restore();
-    resultado.map_err(|e| tf!("Terminal error: {e}", "Erro no terminal: {e}"))
+    result.map_err(|e| tf!("Terminal error: {e}", "Erro no terminal: {e}"))
 }
 
-impl Tela {
-    fn nova(pasta: Option<PathBuf>, config: Configuracoes) -> Tela {
-        let sem_pasta = pasta.is_none();
-        let mut tela = Tela {
-            sessao: Sessao::nova(pasta, config),
-            // Não precisa avisar: rodar() acorda sozinho enquanto carrega.
-            miniaturas: Miniaturas::novas(|| {}),
-            escolhida: 0,
-            topo: 0,
-            altura: 1,
-            dialogo: None,
-            sim: false,
-            alvos: Vec::new(),
-            ultimo_clique: None,
-            arrastando_barra: false,
-            sair: false,
+impl Screen {
+    fn new(folder: Option<PathBuf>, config: Settings) -> Screen {
+        let no_folder = folder.is_none();
+        let mut screen = Screen {
+            session: Session::new(folder, config),
+            // No need to notify: run_loop() wakes up by itself while loading.
+            thumbnails: Thumbnails::new(|| {}),
+            selected_index: 0,
+            top_row: 0,
+            height: 1,
+            dialog: None,
+            yes: false,
+            targets: Vec::new(),
+            last_click: None,
+            dragging_bar: false,
+            quit: false,
         };
-        if sem_pasta {
-            tela.abrir_seletor();
+        if no_folder {
+            screen.open_picker();
         }
-        tela
+        screen
     }
 
-    fn rodar(mut self, terminal: &mut DefaultTerminal) -> std::io::Result<()> {
+    fn run_loop(mut self, terminal: &mut DefaultTerminal) -> std::io::Result<()> {
         loop {
-            self.sessao.atualizar();
-            // Sair durante um trabalho espera o arquivo atual terminar.
-            if self.sair && !self.sessao.ocupada() {
+            self.session.update();
+            // Quitting during a job waits for the current file to finish.
+            if self.quit && !self.session.busy() {
                 return Ok(());
             }
-            self.miniaturas.virar_rodada(|imagem| imagem);
-            terminal.draw(|quadro| self.desenhar(quadro))?;
-            // Parado, acorda só com teclado ou mouse; trabalhando, acorda
-            // também para atualizar o andamento.
-            let trabalhando = self.sessao.ocupada() || self.miniaturas.carregando();
-            let espera = if trabalhando { 100 } else { 1000 };
-            if event::poll(Duration::from_millis(espera))? {
+            self.thumbnails.turn_round(|image| image);
+            terminal.draw(|frame| self.draw(frame))?;
+            // When idle, wakes up only for the keyboard or mouse; when working, also wakes
+            // up to update the progress.
+            let working = self.session.busy() || self.thumbnails.loading();
+            let wait_time = if working { 100 } else { 1000 };
+            if event::poll(Duration::from_millis(wait_time))? {
                 loop {
-                    // Só movimentos e a roda, que chegam às dezenas, são
-                    // tratados em sequência. Tecla e clique podem mudar a tela,
-                    // e o próximo precisa valer para o desenho novo.
-                    let mut em_serie = false;
+                    // Only movements and the wheel, which arrive by the dozen, are handled
+                    // in sequence. A key or click may change the screen, and the next one
+                    // must apply to the new drawing.
+                    let mut in_series = false;
                     match event::read()? {
-                        Event::Key(tecla) if tecla.kind != KeyEventKind::Release => {
-                            self.teclar(tecla);
+                        Event::Key(key) if key.kind != KeyEventKind::Release => {
+                            self.press(key);
                         }
                         Event::Mouse(mouse) => {
-                            em_serie = !matches!(mouse.kind, MouseEventKind::Down(_));
+                            in_series = !matches!(mouse.kind, MouseEventKind::Down(_));
                             self.mouse(mouse);
                         }
                         _ => {}
                     }
-                    if !em_serie || !event::poll(Duration::ZERO)? {
+                    if !in_series || !event::poll(Duration::ZERO)? {
                         break;
                     }
                 }
@@ -234,445 +241,437 @@ impl Tela {
         }
     }
 
-    // -------------------------------------------------------------- teclado
+    // ---------------------------------------------------------------------- keyboard
 
-    fn teclar(&mut self, tecla: KeyEvent) {
-        let ctrl = tecla.modifiers.contains(KeyModifiers::CONTROL);
-        if ctrl && tecla.code == KeyCode::Char('c') {
-            self.executar(Acao::Sair);
-        } else if self.sessao.pergunta.is_some() {
-            match tecla.code {
-                KeyCode::Char(letra) if letra.eq_ignore_ascii_case(&letra_do_sim()) => self.executar(Acao::Responder(true)),
-                KeyCode::Char('n' | 'N') | KeyCode::Esc => self.executar(Acao::Responder(false)),
+    fn press(&mut self, key: KeyEvent) {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        if ctrl && key.code == KeyCode::Char('c') {
+            self.run(Action::Quit);
+        } else if self.session.question.is_some() {
+            match key.code {
+                KeyCode::Char(letter) if letter.eq_ignore_ascii_case(&yes_letter()) => self.run(Action::Answer(true)),
+                KeyCode::Char('n' | 'N') | KeyCode::Esc => self.run(Action::Answer(false)),
                 KeyCode::Left | KeyCode::Right | KeyCode::Tab | KeyCode::BackTab => {
-                    self.sim = !self.sim;
+                    self.yes = !self.yes;
                 }
-                KeyCode::Enter => self.executar(Acao::Responder(self.sim)),
+                KeyCode::Enter => self.run(Action::Answer(self.yes)),
                 _ => {}
             }
-        } else if self.dialogo.is_some() {
-            self.teclar_no_dialogo(tecla);
+        } else if self.dialog.is_some() {
+            self.press_in_dialog(key);
         } else {
-            self.teclar_na_lista(tecla.code);
+            self.press_in_list(key.code);
         }
     }
 
-    fn teclar_na_lista(&mut self, tecla: KeyCode) {
-        let pagina = self.altura.saturating_sub(1).max(1) as isize;
-        let acao = match tecla {
-            KeyCode::Up => return self.andar(-1),
-            KeyCode::Down => return self.andar(1),
-            KeyCode::PageUp => return self.andar(-pagina),
-            KeyCode::PageDown => return self.andar(pagina),
-            KeyCode::Home => return self.andar(isize::MIN),
-            KeyCode::End => return self.andar(isize::MAX),
-            KeyCode::Char(' ') => Acao::Caixa(self.escolhida),
-            KeyCode::Enter => Acao::Dobrar(self.escolhida),
-            KeyCode::Char('o') => Acao::Abrir(self.escolhida),
-            KeyCode::Char('v') => Acao::Ver,
-            KeyCode::Esc => return self.sessao.cancelar(),
-            KeyCode::F(1) | KeyCode::Char('?') => Acao::Ajuda,
-            KeyCode::F(2) | KeyCode::Char('p') => Acao::Pasta,
-            KeyCode::F(3) | KeyCode::Char('t') => Acao::MarcarTodos(Fica::MaisAntigo),
-            KeyCode::F(4) | KeyCode::Char('g') => Acao::MarcarTodos(Fica::Original),
-            KeyCode::F(5) | KeyCode::Char('r') => Acao::Procurar,
-            KeyCode::F(6) | KeyCode::Char('n') => Acao::DesmarcarTodos,
-            KeyCode::F(8) | KeyCode::Char('l') => Acao::Lixeira,
-            KeyCode::F(9) | KeyCode::Delete => Acao::Apagar,
-            KeyCode::F(10) | KeyCode::Char('q') => Acao::Sair,
-            KeyCode::Char('h') => Acao::Ocultos,
-            KeyCode::Char('z') => Acao::Vazios,
-            KeyCode::Char('e') => Acao::PastasVazias,
-            KeyCode::F(7) | KeyCode::Char('m') => Acao::MarcarPastas,
-            KeyCode::Char('c') => Acao::Configurar,
-            KeyCode::Char('a') => Acao::Avisos,
+    fn press_in_list(&mut self, key: KeyCode) {
+        let page = self.height.saturating_sub(1).max(1) as isize;
+        let action = match key {
+            KeyCode::Up => return self.move_by(-1),
+            KeyCode::Down => return self.move_by(1),
+            KeyCode::PageUp => return self.move_by(-page),
+            KeyCode::PageDown => return self.move_by(page),
+            KeyCode::Home => return self.move_by(isize::MIN),
+            KeyCode::End => return self.move_by(isize::MAX),
+            KeyCode::Char(' ') => Action::ToggleBox(self.selected_index),
+            KeyCode::Enter => Action::Fold(self.selected_index),
+            KeyCode::Char('o') => Action::Open(self.selected_index),
+            KeyCode::Char('v') => Action::View,
+            KeyCode::Esc => return self.session.cancel(),
+            KeyCode::F(1) | KeyCode::Char('?') => Action::Help,
+            KeyCode::F(2) | KeyCode::Char('p') => Action::Folder,
+            KeyCode::F(3) | KeyCode::Char('t') => Action::SelectAll(Keep::Oldest),
+            KeyCode::F(4) | KeyCode::Char('g') => Action::SelectAll(Keep::Original),
+            KeyCode::F(5) | KeyCode::Char('r') => Action::RunSearch,
+            KeyCode::F(6) | KeyCode::Char('n') => Action::ClearAll,
+            KeyCode::F(8) | KeyCode::Char('l') => Action::ToggleBin,
+            KeyCode::F(9) | KeyCode::Delete => Action::Delete,
+            KeyCode::F(10) | KeyCode::Char('q') => Action::Quit,
+            KeyCode::Char('h') => Action::ToggleHidden,
+            KeyCode::Char('z') => Action::ToggleEmptyFiles,
+            KeyCode::Char('e') => Action::ToggleEmptyFolders,
+            KeyCode::F(7) | KeyCode::Char('m') => Action::SelectFolders,
+            KeyCode::Char('c') => Action::OpenSettings,
+            KeyCode::Char('a') => Action::Warnings,
             _ => return,
         };
-        self.executar(acao);
+        self.run(action);
     }
 
-    fn teclar_no_dialogo(&mut self, tecla: KeyEvent) {
-        let avisos = self.sessao.avisos.len();
-        match self.dialogo.as_mut() {
-            Some(Dialogo::Avisos { topo }) => match tecla.code {
-                KeyCode::Up => *topo = topo.saturating_sub(1),
-                KeyCode::Down => *topo = (*topo + 1).min(avisos.saturating_sub(1)),
-                KeyCode::PageUp => *topo = topo.saturating_sub(8),
-                KeyCode::PageDown => *topo = (*topo + 8).min(avisos.saturating_sub(1)),
-                KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => self.dialogo = None,
+    fn press_in_dialog(&mut self, key: KeyEvent) {
+        let warnings = self.session.warnings.len();
+        match self.dialog.as_mut() {
+            Some(Dialog::Warnings { top_row }) => match key.code {
+                KeyCode::Up => *top_row = top_row.saturating_sub(1),
+                KeyCode::Down => *top_row = (*top_row + 1).min(warnings.saturating_sub(1)),
+                KeyCode::PageUp => *top_row = top_row.saturating_sub(8),
+                KeyCode::PageDown => *top_row = (*top_row + 8).min(warnings.saturating_sub(1)),
+                KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => self.dialog = None,
                 _ => {}
             },
-            Some(Dialogo::Configuracoes { escolhido }) => {
-                let item = *escolhido;
-                match tecla.code {
-                    KeyCode::Up => *escolhido = item.saturating_sub(1),
-                    KeyCode::Down => *escolhido = (item + 1).min(Ajuste::TODOS.len() - 1),
-                    KeyCode::Left => self.ajustar(item, -1),
-                    KeyCode::Right | KeyCode::Enter | KeyCode::Char(' ') => self.ajustar(item, 1),
-                    KeyCode::Esc | KeyCode::Char('q' | 'c') => self.dialogo = None,
+            Some(Dialog::Settings { chosen }) => {
+                let item = *chosen;
+                match key.code {
+                    KeyCode::Up => *chosen = item.saturating_sub(1),
+                    KeyCode::Down => *chosen = (item + 1).min(Setting::ALL.len() - 1),
+                    KeyCode::Left => self.adjust(item, -1),
+                    KeyCode::Right | KeyCode::Enter | KeyCode::Char(' ') => self.adjust(item, 1),
+                    KeyCode::Esc | KeyCode::Char('q' | 'c') => self.dialog = None,
                     _ => {}
                 }
             }
-            Some(Dialogo::Seletor(seletor)) => match tecla.code {
-                KeyCode::Esc => self.dialogo = None,
-                KeyCode::F(5) => self.executar(Acao::Usar),
-                KeyCode::Enter => match seletor.escolhida {
-                    Some(i) => self.executar(Acao::Entrar(i)),
-                    None => self.executar(Acao::Usar),
+            Some(Dialog::Picker(picker)) => match key.code {
+                KeyCode::Esc => self.dialog = None,
+                KeyCode::F(5) => self.run(Action::UseFolder),
+                KeyCode::Enter => match picker.selected_index {
+                    Some(i) => self.run(Action::EnterFolder(i)),
+                    None => self.run(Action::UseFolder),
                 },
                 KeyCode::Up => {
-                    seletor.escolhida = seletor.escolhida.and_then(|i| i.checked_sub(1));
+                    picker.selected_index = picker.selected_index.and_then(|i| i.checked_sub(1));
                 }
-                KeyCode::Down if !seletor.pastas.is_empty() => {
-                    let nova = seletor.escolhida.map_or(0, |i| i + 1);
-                    seletor.escolhida = Some(nova.min(seletor.pastas.len() - 1));
+                KeyCode::Down if !picker.folders.is_empty() => {
+                    let new = picker.selected_index.map_or(0, |i| i + 1);
+                    picker.selected_index = Some(new.min(picker.folders.len() - 1));
                 }
                 KeyCode::Backspace => {
-                    seletor.texto.pop();
-                    seletor.listar();
+                    picker.text.pop();
+                    picker.refresh();
                 }
-                KeyCode::Char('u') if tecla.modifiers.contains(KeyModifiers::CONTROL) => {
-                    seletor.texto.clear();
-                    seletor.listar();
+                KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    picker.text.clear();
+                    picker.refresh();
                 }
-                // AltGr chega como Ctrl+Alt no Windows, então só Ctrl é barrado.
-                KeyCode::Char(letra) if tecla.modifiers != KeyModifiers::CONTROL => {
-                    seletor.texto.push(letra);
-                    seletor.listar();
+                // AltGr arrives as Ctrl+Alt on Windows, so only Ctrl is blocked.
+                KeyCode::Char(letter) if key.modifiers != KeyModifiers::CONTROL => {
+                    picker.text.push(letter);
+                    picker.refresh();
                 }
                 _ => {}
             },
-            Some(Dialogo::Ajuda | Dialogo::Imagem) => self.dialogo = None,
+            Some(Dialog::Help | Dialog::Image) => self.dialog = None,
             None => {}
         }
     }
 
-    // ---------------------------------------------------------------- mouse
+    // ------------------------------------------------------------------------- mouse
 
     fn mouse(&mut self, mouse: MouseEvent) {
-        let ponto = Position::new(mouse.column, mouse.row);
+        let point = Position::new(mouse.column, mouse.row);
         match mouse.kind {
-            MouseEventKind::ScrollUp => self.rolar(-3),
-            MouseEventKind::ScrollDown => self.rolar(3),
-            MouseEventKind::Up(_) => self.arrastando_barra = false,
-            MouseEventKind::Drag(MouseButton::Left) if self.arrastando_barra => {
-                self.mover_barra(mouse.row);
+            MouseEventKind::ScrollUp => self.scroll(-3),
+            MouseEventKind::ScrollDown => self.scroll(3),
+            MouseEventKind::Up(_) => self.dragging_bar = false,
+            MouseEventKind::Drag(MouseButton::Left) if self.dragging_bar => {
+                self.move_bar(mouse.row);
             }
             MouseEventKind::Down(MouseButton::Left) => {
-                // De trás para a frente: o que foi desenhado por último está
-                // por cima.
-                let alvo = self.alvos.iter().rev().find(|(area, _)| area.contains(ponto));
-                let Some((_, acao)) = alvo.cloned() else { return };
-                match acao {
-                    Acao::Barra => {
-                        self.arrastando_barra = true;
-                        self.mover_barra(mouse.row);
+                // Backwards: what was drawn last is on top.
+                let target = self.targets.iter().rev().find(|(area, _)| area.contains(point));
+                let Some((_, action)) = target.cloned() else { return };
+                match action {
+                    Action::Bar => {
+                        self.dragging_bar = true;
+                        self.move_bar(mouse.row);
                     }
-                    Acao::Linha(i) => {
-                        let agora = std::time::Instant::now();
-                        let duplo = self.ultimo_clique.is_some_and(|(linha, quando)| {
-                            linha == i && agora - quando < Duration::from_millis(500)
-                        });
-                        self.ultimo_clique = if duplo { None } else { Some((i, agora)) };
-                        self.executar(if duplo { Acao::Abrir(i) } else { Acao::Linha(i) });
+                    Action::Row(i) => {
+                        let now = std::time::Instant::now();
+                        let is_double = self
+                            .last_click
+                            .is_some_and(|(row, when)| row == i && now - when < Duration::from_millis(500));
+                        self.last_click = if is_double { None } else { Some((i, now)) };
+                        self.run(if is_double { Action::Open(i) } else { Action::Row(i) });
                     }
-                    acao => self.executar(acao),
+                    action => self.run(action),
                 }
             }
             _ => {}
         }
     }
 
-    /// Roda do mouse: rola o que estiver por cima.
-    fn rolar(&mut self, passo: isize) {
-        if self.sessao.pergunta.is_some() {
+    /// Mouse wheel: scrolls whatever is on top.
+    fn scroll(&mut self, step: isize) {
+        if self.session.question.is_some() {
             return;
         }
-        let avisos = self.sessao.avisos.len();
-        match self.dialogo.as_mut() {
+        let warnings = self.session.warnings.len();
+        match self.dialog.as_mut() {
             None => {
-                let maximo = self.sessao.linhas().len().saturating_sub(self.altura);
-                self.topo = self.topo.saturating_add_signed(passo).min(maximo);
-                // A seleção acompanha para continuar visível, como no htop.
-                self.escolhida =
-                    self.escolhida.clamp(self.topo, self.topo + self.altura.saturating_sub(1));
+                let maximum = self.session.rows().len().saturating_sub(self.height);
+                self.top_row = self.top_row.saturating_add_signed(step).min(maximum);
+                // The highlight follows so it stays visible, as in htop.
+                self.selected_index =
+                    self.selected_index.clamp(self.top_row, self.top_row + self.height.saturating_sub(1));
             }
-            Some(Dialogo::Avisos { topo }) => {
-                *topo = topo.saturating_add_signed(passo).min(avisos.saturating_sub(1));
+            Some(Dialog::Warnings { top_row }) => {
+                *top_row = top_row.saturating_add_signed(step).min(warnings.saturating_sub(1));
             }
-            Some(Dialogo::Seletor(s)) => {
-                if !s.pastas.is_empty() {
-                    let atual = s.escolhida.unwrap_or(0);
-                    s.escolhida = Some(atual.saturating_add_signed(passo).min(s.pastas.len() - 1));
+            Some(Dialog::Picker(s)) => {
+                if !s.folders.is_empty() {
+                    let current = s.selected_index.unwrap_or(0);
+                    s.selected_index = Some(current.saturating_add_signed(step).min(s.folders.len() - 1));
                 }
             }
-            Some(Dialogo::Ajuda | Dialogo::Imagem | Dialogo::Configuracoes { .. }) => {}
+            Some(Dialog::Help | Dialog::Image | Dialog::Settings { .. }) => {}
         }
     }
 
-    fn mover_barra(&mut self, y: u16) {
-        let Some((area, _)) = self.alvos.iter().find(|(_, acao)| *acao == Acao::Barra) else { return };
-        let fracao = f32::from(y.saturating_sub(area.y)) / f32::from(area.height.max(2) - 1);
-        let maximo = self.sessao.linhas().len().saturating_sub(self.altura);
-        self.topo = (fracao.min(1.0) * maximo as f32).round() as usize;
-        self.escolhida = self.escolhida.clamp(self.topo, self.topo + self.altura.saturating_sub(1));
+    fn move_bar(&mut self, y: u16) {
+        let Some((area, _)) = self.targets.iter().find(|(_, action)| *action == Action::Bar) else { return };
+        let fraction = f32::from(y.saturating_sub(area.y)) / f32::from(area.height.max(2) - 1);
+        let maximum = self.session.rows().len().saturating_sub(self.height);
+        self.top_row = (fraction.min(1.0) * maximum as f32).round() as usize;
+        self.selected_index = self.selected_index.clamp(self.top_row, self.top_row + self.height.saturating_sub(1));
     }
 
-    // ---------------------------------------------------------------- ações
+    // ----------------------------------------------------------------------- actions
 
-    fn executar(&mut self, acao: Acao) {
-        // Durante um trabalho, só o que não mexe na lista.
-        let livre = !self.sessao.ocupada();
-        match acao {
-            Acao::Ajuda => self.dialogo = Some(Dialogo::Ajuda),
-            Acao::Sair => {
-                self.sessao.cancelar();
-                self.sair = true;
+    fn run(&mut self, action: Action) {
+        // During a job, only what does not touch the list.
+        let idle = !self.session.busy();
+        match action {
+            Action::Help => self.dialog = Some(Dialog::Help),
+            Action::Quit => {
+                self.session.cancel();
+                self.quit = true;
             }
-            Acao::Fechar => self.dialogo = None,
-            Acao::Avisos if !self.sessao.avisos.is_empty() => {
-                self.dialogo = Some(Dialogo::Avisos { topo: 0 });
+            Action::CloseDialog => self.dialog = None,
+            Action::Warnings if !self.session.warnings.is_empty() => {
+                self.dialog = Some(Dialog::Warnings { top_row: 0 });
             }
-            Acao::Configurar => self.dialogo = Some(Dialogo::Configuracoes { escolhido: 0 }),
-            Acao::Ajustar(i) => {
-                if let Some(Dialogo::Configuracoes { escolhido }) = &mut self.dialogo {
-                    *escolhido = i;
+            Action::OpenSettings => self.dialog = Some(Dialog::Settings { chosen: 0 }),
+            Action::Adjust(i) => {
+                if let Some(Dialog::Settings { chosen }) = &mut self.dialog {
+                    *chosen = i;
                 }
-                self.ajustar(i, 1);
+                self.adjust(i, 1);
             }
-            Acao::SiteDoAutor => self.sessao.abrir_site_do_autor(),
-            Acao::Linha(i) => self.escolhida = i,
-            Acao::Abrir(i) => {
-                self.escolhida = i;
-                self.sim = false;
-                if let Some(linha) = self.sessao.linhas().get(i) {
-                    self.sessao.abrir(*linha);
+            Action::OpenAuthorSite => self.session.open_author_site(),
+            Action::Row(i) => self.selected_index = i,
+            Action::Open(i) => {
+                self.selected_index = i;
+                self.yes = false;
+                if let Some(row) = self.session.rows().get(i) {
+                    self.session.open(*row);
                 }
             }
-            Acao::Ver => {
-                if self.imagem_escolhida().is_some() {
-                    self.dialogo = Some(Dialogo::Imagem);
+            Action::View => {
+                if self.selected_image().is_some() {
+                    self.dialog = Some(Dialog::Image);
                 } else {
-                    self.sessao.situacao = t("The selected row is not an image.", "A linha selecionada não é uma imagem.").into();
+                    self.session
+                        .notify(t("The selected row is not an image.", "A linha selecionada não é uma imagem."));
                 }
             }
-            Acao::Dobrar(i) if livre => {
-                let Some(linha) = self.sessao.linhas().get(i).copied() else { return };
-                let cabecalho = self.sessao.dobrar(linha);
-                // A seleção fica no cabeçalho do grupo.
-                let linhas = self.sessao.linhas();
-                self.escolhida = linhas.iter().position(|l| *l == cabecalho).unwrap_or(0);
-                self.mostrar_escolhida();
+            Action::Fold(i) if idle => {
+                let Some(row) = self.session.rows().get(i).copied() else { return };
+                let header = self.session.fold(row);
+                // The highlight stays on the group's header.
+                let rows = self.session.rows();
+                self.selected_index = rows.iter().position(|l| *l == header).unwrap_or(0);
+                self.reveal_selected_row();
             }
-            Acao::MarcarPastas if livre => {
-                if !self.sessao.pastas_vazias.is_empty() {
-                    self.sessao.alternar(Linha::Pastas);
-                } else if self.sessao.buscou_pastas {
-                    self.sessao.situacao = t(
-                        "The search found no empty folders.",
-                        "A busca não encontrou pastas vazias.",
-                    )
-                    .into();
+            Action::SelectFolders if idle => {
+                if !self.session.empty_folders.is_empty() {
+                    self.session.toggle(Row::Folders);
+                } else if self.session.searched_folders {
+                    self.session
+                        .notify(t("The search found no empty folders.", "A busca não encontrou pastas vazias."));
                 } else {
-                    self.sessao.situacao = t(
+                    self.session.notify(t(
                         "Turn on Empty folders (e) and search again (F5).",
                         "Ligue Pastas vazias (e) e procure de novo (F5).",
-                    )
-                    .into();
+                    ));
                 }
             }
-            Acao::Caixa(i) if livre => {
-                self.escolhida = i;
-                if let Some(linha) = self.sessao.linhas().get(i) {
-                    self.sessao.alternar(*linha);
+            Action::ToggleBox(i) if idle => {
+                self.selected_index = i;
+                if let Some(row) = self.session.rows().get(i) {
+                    self.session.toggle(*row);
                 }
             }
-            Acao::Pasta if livre => self.abrir_seletor(),
-            Acao::Ocultos if livre => {
-                self.sessao.opcoes.ocultos ^= true;
-                self.avisar_nova_busca();
+            Action::Folder if idle => self.open_picker(),
+            Action::ToggleHidden if idle => {
+                self.session.options.hidden ^= true;
+                self.announce_next_search();
             }
-            Acao::Vazios if livre => {
-                self.sessao.opcoes.vazios ^= true;
-                self.avisar_nova_busca();
+            Action::ToggleEmptyFiles if idle => {
+                self.session.options.empty_files ^= true;
+                self.announce_next_search();
             }
-            Acao::PastasVazias if livre => {
-                self.sessao.opcoes.pastas_vazias ^= true;
-                self.avisar_nova_busca();
+            Action::ToggleEmptyFolders if idle => {
+                self.session.options.empty_folders ^= true;
+                self.announce_next_search();
             }
-            Acao::Lixeira if livre => self.sessao.lixeira ^= true,
-            Acao::Procurar if livre => {
-                (self.escolhida, self.topo) = (0, 0);
-                self.sim = false;
-                self.sessao.pedir_busca();
+            Action::ToggleBin if idle => self.session.recycle ^= true,
+            Action::RunSearch if idle => {
+                (self.selected_index, self.top_row) = (0, 0);
+                self.yes = false;
+                self.session.request_search();
             }
-            Acao::MarcarTodos(fica) => self.sessao.marcar_todos(fica),
-            Acao::DesmarcarTodos => self.sessao.desmarcar_todos(),
-            Acao::Apagar if livre => {
-                self.sim = false;
-                self.sessao.pedir_exclusao();
-                if self.sessao.pergunta.is_none() {
-                    self.sessao.situacao = t("Nothing selected.", "Nada marcado.").into();
+            Action::SelectAll(keep) => self.session.select_all(keep),
+            Action::ClearAll => self.session.clear_all(),
+            Action::Delete if idle => {
+                self.yes = false;
+                self.session.request_deletion();
+                if self.session.question.is_none() {
+                    self.session.notify(t("Nothing selected.", "Nada marcado."));
                 }
             }
-            Acao::Responder(sim) => {
-                self.sessao.responder(sim);
-                self.sim = false;
+            Action::Answer(yes) => {
+                self.session.answer(yes);
+                self.yes = false;
             }
-            Acao::Entrar(i) => {
-                if let Some(Dialogo::Seletor(seletor)) = &mut self.dialogo {
-                    if let Some(pasta) = seletor.pastas.get(i).cloned() {
-                        *seletor = Seletor::novo(&pasta);
+            Action::EnterFolder(i) => {
+                if let Some(Dialog::Picker(picker)) = &mut self.dialog {
+                    if let Some(folder) = picker.folders.get(i).cloned() {
+                        *picker = Picker::new(&folder);
                     }
                 }
             }
-            Acao::Usar => {
-                if let Some(Dialogo::Seletor(seletor)) = self.dialogo.take() {
-                    self.sessao.pasta = seletor.texto;
-                    self.executar(Acao::Procurar);
+            Action::UseFolder => {
+                if let Some(Dialog::Picker(picker)) = self.dialog.take() {
+                    self.session.folder = picker.text;
+                    self.run(Action::RunSearch);
                 }
             }
             _ => {}
         }
     }
 
-    /// Troca a opção de um item das configurações, dando a volta no fim.
-    fn ajustar(&mut self, item: usize, passo: isize) {
-        let ajuste = Ajuste::TODOS[item];
-        let atual = self.sessao.config.escolhida(ajuste) as isize;
-        let total = ajuste.opcoes().len() as isize;
-        self.sessao.configurar(ajuste, (atual + passo).rem_euclid(total) as usize);
+    /// Changes the option of a settings item, wrapping around at the end.
+    fn adjust(&mut self, item: usize, step: isize) {
+        let setting = Setting::ALL[item];
+        let current = self.session.config.selected_index(setting) as isize;
+        let total = setting.options().len() as isize;
+        self.session.configure(setting, (current + step).rem_euclid(total) as usize);
     }
 
-    fn avisar_nova_busca(&mut self) {
-        self.sessao.situacao = t(
-            "The option applies to the next search (F5).",
-            "A opção vale na próxima busca (F5).",
-        )
-        .into();
+    fn announce_next_search(&mut self) {
+        self.session.notify(t("The option applies to the next search (F5).", "A opção vale na próxima busca (F5)."));
     }
 
-    fn abrir_seletor(&mut self) {
-        let atual = self.sessao.caminho();
-        let inicio = if atual.is_dir() {
-            atual
+    fn open_picker(&mut self) {
+        let current = self.session.path();
+        let start = if current.is_dir() {
+            current
         } else {
             std::env::home_dir().or_else(|| std::env::current_dir().ok()).unwrap_or_default()
         };
-        self.dialogo = Some(Dialogo::Seletor(Seletor::novo(&inicio)));
+        self.dialog = Some(Dialog::Picker(Picker::new(&start)));
     }
 
-    fn andar(&mut self, passo: isize) {
-        let ultima = self.sessao.linhas().len().saturating_sub(1);
-        self.escolhida = self.escolhida.saturating_add_signed(passo).min(ultima);
-        self.mostrar_escolhida();
+    fn move_by(&mut self, step: isize) {
+        let last = self.session.rows().len().saturating_sub(1);
+        self.selected_index = self.selected_index.saturating_add_signed(step).min(last);
+        self.reveal_selected_row();
     }
 
-    /// Ajusta a rolagem para a linha selecionada aparecer.
-    fn mostrar_escolhida(&mut self) {
-        if self.escolhida < self.topo {
-            self.topo = self.escolhida;
-        } else if self.escolhida >= self.topo + self.altura {
-            self.topo = self.escolhida + 1 - self.altura;
+    /// Adjusts the scrolling so the highlighted row is visible.
+    fn reveal_selected_row(&mut self) {
+        if self.selected_index < self.top_row {
+            self.top_row = self.selected_index;
+        } else if self.selected_index >= self.top_row + self.height {
+            self.top_row = self.selected_index + 1 - self.height;
         }
     }
 
-    // -------------------------------------------------------------- desenho
+    // ----------------------------------------------------------------------- drawing
 
-    fn desenhar(&mut self, quadro: &mut Frame) {
-        let area = quadro.area();
-        let tela = quadro.buffer_mut();
-        self.alvos.clear();
+    fn draw(&mut self, frame: &mut Frame) {
+        let area = frame.area();
+        let screen = frame.buffer_mut();
+        self.targets.clear();
         if area.width < 40 || area.height < 10 {
-            tela.set_stringn(0, 0, t("Make the terminal bigger.", "Aumente o terminal."), area.width.into(), NORMAL);
+            screen.set_stringn(0, 0, t("Make the terminal bigger.", "Aumente o terminal."), area.width.into(), NORMAL);
             return;
         }
-        let faixa = |y| Rect::new(0, y, area.width, 1);
+        let range = |y| Rect::new(0, y, area.width, 1);
 
-        self.desenhar_topo(tela, area.width);
-        // Em terminais largos, uma faixa à direita mostra a imagem selecionada.
-        // Ela aparece se houver qualquer imagem na lista, para a largura das
-        // colunas não ficar mudando ao andar.
-        let com_painel = area.width >= 120 && self.sessao.grupos.iter().any(|g| g.imagem);
-        let painel = if com_painel { 36 } else { 0 };
-        self.desenhar_lista(tela, Rect::new(0, 2, area.width - painel, area.height - 5));
-        if com_painel {
-            let lado = Rect::new(area.width - painel + 1, 3, painel - 2, area.height - 7);
-            self.desenhar_imagem(tela, lado);
+        self.draw_top(screen, area.width);
+        // On wide terminals, a strip on the right shows the highlighted image. It appears
+        // if there is any image in the list, so the column widths do not keep changing
+        // while moving around.
+        let with_panel = area.width >= 120 && self.session.groups.iter().any(|g| g.image);
+        let panel = if with_panel { 36 } else { 0 };
+        self.draw_list(screen, Rect::new(0, 2, area.width - panel, area.height - 5));
+        if with_panel {
+            let side = Rect::new(area.width - panel + 1, 3, panel - 2, area.height - 7);
+            self.draw_image(screen, side);
         }
-        self.desenhar_detalhe(tela, faixa(area.height - 3));
-        self.desenhar_situacao(tela, faixa(area.height - 2));
-        self.desenhar_rodape(tela, faixa(area.height - 1));
+        self.draw_detail(screen, range(area.height - 3));
+        self.draw_status(screen, range(area.height - 2));
+        self.draw_footer(screen, range(area.height - 1));
 
-        // Só um diálogo por vez, e os cliques atrás dele deixam de valer.
-        if self.sessao.pergunta.is_some() {
-            self.alvos.clear();
-            self.desenhar_pergunta(tela, area);
+        // Only one dialog at a time, and the clicks behind it no longer count.
+        if self.session.question.is_some() {
+            self.targets.clear();
+            self.draw_question(screen, area);
         } else {
-            if std::mem::take(&mut self.sessao.mostrar_avisos) {
-                self.dialogo = Some(Dialogo::Avisos { topo: 0 });
+            if std::mem::take(&mut self.session.show_warnings) {
+                self.dialog = Some(Dialog::Warnings { top_row: 0 });
             }
-            if self.dialogo.is_some() {
-                self.alvos.clear();
-                self.desenhar_dialogo(tela, area);
+            if self.dialog.is_some() {
+                self.targets.clear();
+                self.draw_dialog(screen, area);
             }
         }
     }
 
-    /// Escreve um texto clicável e devolve a coluna seguinte.
-    fn botao(&mut self, tela: &mut Buffer, x: u16, y: u16, texto: &str, estilo: Style, acao: Acao) -> u16 {
-        let sobra = tela.area.right().saturating_sub(x);
-        let (fim, _) = tela.set_stringn(x, y, texto, sobra.into(), estilo);
-        self.alvos.push((Rect::new(x, y, fim - x, 1), acao));
-        fim
+    /// Writes a clickable text and returns the next column.
+    fn button(&mut self, screen: &mut Buffer, x: u16, y: u16, text: &str, style: Style, action: Action) -> u16 {
+        let leftover = screen.area.right().saturating_sub(x);
+        let (end, _) = screen.set_stringn(x, y, text, leftover.into(), style);
+        self.targets.push((Rect::new(x, y, end - x, 1), action));
+        end
     }
 
-    fn desenhar_topo(&mut self, tela: &mut Buffer, largura: u16) {
-        let pasta = if self.sessao.pasta.is_empty() { t("(none)", "(nenhuma)") } else { &self.sessao.pasta };
-        let texto = tf!("Folder: {pasta}", "Pasta: {pasta}");
-        self.botao(tela, 1, 0, &texto, NORMAL.add_modifier(Modifier::BOLD), Acao::Pasta);
-        // No canto direito, por cima do caminho se ele for longo.
-        let ajustes = t(" Settings (c)", " Configurações (c)");
-        let x = largura - Line::from(ajustes).width() as u16;
-        self.botao(tela, x, 0, ajustes, NORMAL, Acao::Configurar);
+    fn draw_top(&mut self, screen: &mut Buffer, width: u16) {
+        let folder = if self.session.folder.is_empty() { t("(none)", "(nenhuma)") } else { &self.session.folder };
+        let text = tf!("Folder: {folder}", "Pasta: {folder}");
+        self.button(screen, 1, 0, &text, NORMAL.add_modifier(Modifier::BOLD), Action::Folder);
+        // In the right corner, on top of the path if it is long.
+        let settings_label = t(" Settings (c)", " Configurações (c)");
+        let x = width - Line::from(settings_label).width() as u16;
+        self.button(screen, x, 0, settings_label, NORMAL, Action::OpenSettings);
 
-        let caixa = |ligada| if ligada { "[x]" } else { "[ ]" };
-        // Em 80 colunas os nomes encurtam para o botão Avisos caber.
-        let largo = largura >= 110;
-        let (pastas, folga) = if largo { (t("Empty folders", "Pastas vazias"), 3) } else { (t("Folders", "Pastas"), 2) };
-        let (ocultos, vazios) = (t("Hidden", "Ocultos"), t("0 bytes", "Vazios"));
-        let lixeira = t(BIN, "Lixeira");
-        let marcadas = self.sessao.opcoes;
-        let cor_da_lixeira = if self.sessao.lixeira { NORMAL } else { MARCADO };
-        let opcoes = [
-            (format!("{} {ocultos} (h)", caixa(marcadas.ocultos)), NORMAL, Acao::Ocultos),
-            (format!("{} {vazios} (z)", caixa(marcadas.vazios)), NORMAL, Acao::Vazios),
-            (format!("{} {pastas} (e)", caixa(marcadas.pastas_vazias)), NORMAL, Acao::PastasVazias),
-            (format!("{} {lixeira} (F8)", caixa(self.sessao.lixeira)), cor_da_lixeira, Acao::Lixeira),
+        let check_box = |enabled| if enabled { "[x]" } else { "[ ]" };
+        // At 80 columns the names get shorter so the Warnings button fits.
+        let wide = width >= 110;
+        let (folders, gap) = if wide { (t("Empty folders", "Pastas vazias"), 3) } else { (t("Folders", "Pastas"), 2) };
+        let (hidden, empty_files) = (t("Hidden", "Ocultos"), t("0 bytes", "Vazios"));
+        let recycle = t(BIN, "Lixeira");
+        let current = self.session.options;
+        let bin_color = if self.session.recycle { NORMAL } else { SELECTED };
+        let options = [
+            (format!("{} {hidden} (h)", check_box(current.hidden)), NORMAL, Action::ToggleHidden),
+            (format!("{} {empty_files} (z)", check_box(current.empty_files)), NORMAL, Action::ToggleEmptyFiles),
+            (format!("{} {folders} (e)", check_box(current.empty_folders)), NORMAL, Action::ToggleEmptyFolders),
+            (format!("{} {recycle} (F8)", check_box(self.session.recycle)), bin_color, Action::ToggleBin),
         ];
         let mut x = 1;
-        for (texto, estilo, acao) in opcoes {
-            x = self.botao(tela, x, 1, &texto, estilo, acao) + folga;
+        for (text, style, action) in options {
+            x = self.button(screen, x, 1, &text, style, action) + gap;
         }
-        if !self.sessao.lixeira && largo {
-            let aviso = t("no undo!", "apaga de vez!");
-            tela.set_stringn(x, 1, aviso, largura.saturating_sub(x).into(), MARCADO);
-            x += aviso.len() as u16 + 3;
+        if !self.session.recycle && wide {
+            let warning = t("no undo!", "apaga de vez!");
+            screen.set_stringn(x, 1, warning, width.saturating_sub(x).into(), SELECTED);
+            x += warning.len() as u16 + 3;
         }
-        if !self.sessao.avisos.is_empty() {
-            let texto = tf!("Warnings ({})", "Avisos ({})", self.sessao.avisos.len());
-            self.botao(tela, x, 1, &texto, GRUPO, Acao::Avisos);
+        if !self.session.warnings.is_empty() {
+            let text = tf!("Warnings ({})", "Avisos ({})", self.session.warnings.len());
+            self.button(screen, x, 1, &text, GROUP, Action::Warnings);
         }
     }
 
-    fn desenhar_lista(&mut self, tela: &mut Buffer, area: Rect) {
-        // A última coluna é da barra de rolagem.
-        // "[open]" ou "[abrir]" ocupam até 8, se couberem.
+    fn draw_list(&mut self, screen: &mut Buffer, area: Rect) {
+        // The last column belongs to the scroll bar. "[open]" or "[abrir]" take up to 8, if
+        // they fit.
         let link = if area.width >= 60 { 8 } else { 0 };
-        let colunas = Colunas::para(area.width - 1 - link);
-        tela.set_style(Rect { height: 1, ..area }, CABECALHO);
-        colunas.escrever(
-            tela,
+        let columns = Columns::for_width(area.width - 1 - link);
+        screen.set_style(Rect { height: 1, ..area }, HEADER);
+        columns.write(
+            screen,
             area.y,
             &[
                 t("      File", "      Arquivo"),
@@ -683,504 +682,531 @@ impl Tela {
                 t("Note", "Observação"),
             ]
             .map(String::from),
-            CABECALHO,
-            CABECALHO,
+            HEADER,
+            HEADER,
         );
 
-        let linhas = self.sessao.linhas();
-        let corpo = Rect::new(area.x, area.y + 1, area.width - 1, area.height - 1);
-        self.altura = corpo.height.into();
-        // A lista pode ter encolhido desde o último desenho.
-        self.escolhida = self.escolhida.min(linhas.len().saturating_sub(1));
-        self.topo = self.topo.min(linhas.len().saturating_sub(self.altura));
+        let rows = self.session.rows();
+        let body = Rect::new(area.x, area.y + 1, area.width - 1, area.height - 1);
+        self.height = body.height.into();
+        // The list may have shrunk since the last draw.
+        self.selected_index = self.selected_index.min(rows.len().saturating_sub(1));
+        self.top_row = self.top_row.min(rows.len().saturating_sub(self.height));
 
-        for (y, i) in (corpo.y..corpo.bottom()).zip(self.topo..linhas.len()) {
-            let linha = linhas[i];
-            let faixa = Rect::new(corpo.x, y, corpo.width, 1);
-            let selecionada = i == self.escolhida;
-            self.alvos.push((faixa, Acao::Linha(i)));
-            let marca = match self.sessao.marca(linha) {
-                Marca::Vazia => "[ ]",
-                Marca::Parcial => "[-]",
-                Marca::Cheia => "[x]",
+        for (y, i) in (body.y..body.bottom()).zip(self.top_row..rows.len()) {
+            let row = rows[i];
+            let range = Rect::new(body.x, y, body.width, 1);
+            let highlighted = i == self.selected_index;
+            self.targets.push((range, Action::Row(i)));
+            let mark = match self.session.mark(row) {
+                Mark::Unmarked => "[ ]",
+                Mark::Partial => "[-]",
+                Mark::Full => "[x]",
             };
-            match linha {
-                Linha::Pastas | Linha::Grupo(_) => {
-                    let (aberto, titulo) = match linha {
-                        Linha::Grupo(g) => {
-                            (self.sessao.grupos[g].aberto, self.sessao.titulo_do_grupo(g))
-                        }
-                        _ => (self.sessao.pastas_abertas, self.sessao.titulo_das_pastas()),
+            match row {
+                Row::Folders | Row::Group(_) => {
+                    let (is_open, title) = match row {
+                        Row::Group(g) => (self.session.groups[g].is_open, self.session.group_title(g)),
+                        _ => (self.session.folders_open, self.session.folders_title()),
                     };
-                    let sinal = if aberto { "-" } else { "+" };
-                    let texto = format!("{sinal} {marca} {titulo}");
-                    let estilo = if selecionada { SELECAO } else { GRUPO };
-                    tela.set_style(faixa, estilo);
-                    tela.set_stringn(0, y, texto, corpo.width.into(), estilo);
-                    self.alvos.push((Rect::new(0, y, 2, 1), Acao::Dobrar(i)));
-                    self.alvos.push((Rect::new(2, y, 3, 1), Acao::Caixa(i)));
+                    let sign = if is_open { "-" } else { "+" };
+                    let text = format!("{sign} {mark} {title}");
+                    let style = if highlighted { HIGHLIGHT } else { GROUP };
+                    screen.set_style(range, style);
+                    screen.set_stringn(0, y, text, body.width.into(), style);
+                    self.targets.push((Rect::new(0, y, 2, 1), Action::Fold(i)));
+                    self.targets.push((Rect::new(2, y, 3, 1), Action::ToggleBox(i)));
                 }
-                Linha::Pasta(_) | Linha::Arquivo(..) => {
-                    let estilo = match (selecionada, marca) {
-                        (true, _) => SELECAO,
-                        (_, "[x]") => MARCADO,
+                Row::Folder(_) | Row::FileEntry(..) => {
+                    let style = match (highlighted, mark) {
+                        (true, _) => HIGHLIGHT,
+                        (_, "[x]") => SELECTED,
                         _ => NORMAL,
                     };
-                    tela.set_style(faixa, estilo);
-                    let campos = self.campos(linha, marca);
-                    colunas.escrever(tela, y, &campos, estilo, if selecionada { SELECAO } else { MANTER });
+                    screen.set_style(range, style);
+                    let fields = self.fields(row, mark);
+                    columns.write(screen, y, &fields, style, if highlighted { HIGHLIGHT } else { KEEP });
                     if link > 0 {
-                        let estilo = if selecionada { SELECAO } else { LINK };
-                        self.botao(tela, corpo.right() - link, y, t("[open]", "[abrir]"), estilo, Acao::Abrir(i));
+                        let style = if highlighted { HIGHLIGHT } else { LINK };
+                        self.button(screen, body.right() - link, y, t("[open]", "[abrir]"), style, Action::Open(i));
                     }
-                    self.alvos.push((Rect::new(2, y, 3, 1), Acao::Caixa(i)));
+                    self.targets.push((Rect::new(2, y, 3, 1), Action::ToggleBox(i)));
                 }
             }
         }
 
-        // Barra de rolagem, proporcional ao que está visível.
-        if linhas.len() > self.altura {
-            let barra = Rect::new(area.right() - 1, corpo.y, 1, corpo.height);
-            let altura = usize::from(corpo.height);
-            let polegar = (altura * altura / linhas.len()).max(1);
-            let inicio = (altura - polegar) * self.topo / (linhas.len() - altura);
-            for i in 0..altura {
-                let dentro = (inicio..inicio + polegar).contains(&i);
-                let (simbolo, estilo) = if dentro { ("█", NORMAL) } else { ("│", FRACO) };
-                tela.set_string(barra.x, barra.y + i as u16, simbolo, estilo);
+        // Scroll bar, proportional to what is visible.
+        if rows.len() > self.height {
+            let bar = Rect::new(area.right() - 1, body.y, 1, body.height);
+            let height = usize::from(body.height);
+            let thumb = (height * height / rows.len()).max(1);
+            let start = (height - thumb) * self.top_row / (rows.len() - height);
+            for i in 0..height {
+                let inside = (start..start + thumb).contains(&i);
+                let (symbol, style) = if inside { ("█", NORMAL) } else { ("│", DIM) };
+                screen.set_string(bar.x, bar.y + i as u16, symbol, style);
             }
-            self.alvos.push((barra, Acao::Barra));
+            self.targets.push((bar, Action::Bar));
         }
     }
 
-    /// Textos das colunas de um arquivo ou de uma pasta vazia.
-    fn campos(&self, linha: Linha, marca: &str) -> [String; 6] {
-        match linha {
-            Linha::Arquivo(g, a) => {
-                let arquivo = &self.sessao.grupos[g].arquivos[a];
+    /// Column texts of a file or of an empty folder.
+    fn fields(&self, row: Row, mark: &str) -> [String; 6] {
+        match row {
+            Row::FileEntry(g, a) => {
+                let file = &self.session.groups[g].files[a];
                 [
-                    format!("  {marca} {}", arquivo.nome()),
-                    arquivo.pasta(),
-                    tamanho(arquivo.tamanho),
-                    data(Some(arquivo.modificado)),
-                    data(arquivo.criado),
-                    self.sessao.observacao(g, a),
+                    format!("  {mark} {}", file.name()),
+                    file.folder(),
+                    size(file.size),
+                    date(Some(file.modified)),
+                    date(file.created),
+                    self.session.note(g, a),
                 ]
             }
-            Linha::Pasta(p) => {
-                let pasta = &self.sessao.pastas_vazias[p];
+            Row::Folder(p) => {
+                let folder = &self.session.empty_folders[p];
                 [
-                    format!("  {marca} {}/", pasta.nome()),
-                    pasta.pasta(),
+                    format!("  {mark} {}/", folder.name()),
+                    folder.folder(),
                     String::new(),
-                    data(Some(pasta.modificado)),
-                    data(pasta.criado),
-                    self.sessao.observacao_da_pasta(p),
+                    date(Some(folder.modified)),
+                    date(folder.created),
+                    self.session.folder_note(p),
                 ]
             }
-            Linha::Pastas | Linha::Grupo(_) => Default::default(),
+            Row::Folders | Row::Group(_) => Default::default(),
         }
     }
 
-    /// Imagem do grupo selecionado. O conteúdo do grupo é um só, então qualquer
-    /// arquivo dele serve.
-    fn imagem_escolhida(&self) -> Option<PathBuf> {
-        let linha = *self.sessao.linhas().get(self.escolhida)?;
-        let (Linha::Grupo(g) | Linha::Arquivo(g, _)) = linha else { return None };
-        let grupo = &self.sessao.grupos[g];
-        grupo.imagem.then(|| grupo.arquivos[0].caminho.clone())
+    /// Image of the highlighted group. The group has a single content, so any
+    /// of its files will do.
+    fn selected_image(&self) -> Option<PathBuf> {
+        let row = *self.session.rows().get(self.selected_index)?;
+        let (Row::Group(g) | Row::FileEntry(g, _)) = row else { return None };
+        let group = &self.session.groups[g];
+        group.image.then(|| group.files[0].path.clone())
     }
 
-    /// Desenha a imagem com o caractere "▀", que vale por dois pixels: a cor da
-    /// letra pinta a metade de cima e a cor do fundo, a de baixo. Funciona em
-    /// qualquer terminal com cores de 24 bits.
-    fn desenhar_imagem(&mut self, tela: &mut Buffer, area: Rect) {
-        let Some(caminho) = self.imagem_escolhida() else { return };
-        let imagem = match self.miniaturas.obter(&caminho) {
-            Previa::Pronta(imagem) => imagem,
-            Previa::Carregando => {
-                tela.set_stringn(area.x, area.y, t("Loading…", "Carregando…"), area.width.into(), FRACO);
+    /// Draws the image with the character "▀", which is worth two pixels: the
+    /// text color paints the upper half and the background color the lower one.
+    /// Works in any terminal with 24-bit colors.
+    fn draw_image(&mut self, screen: &mut Buffer, area: Rect) {
+        let Some(path) = self.selected_image() else { return };
+        let image = match self.thumbnails.get(&path) {
+            Preview::Ready(image) => image,
+            Preview::Loading => {
+                screen.set_stringn(area.x, area.y, t("Loading…", "Carregando…"), area.width.into(), DIM);
                 return;
             }
-            Previa::Falhou => {
-                let texto = t(
-                    "Could not show this image.",
-                    "Não foi possível mostrar esta imagem.",
-                );
-                Paragraph::new(texto).style(FRACO).wrap(Wrap { trim: true }).render(area, tela);
+            Preview::Unreadable => {
+                let text = t("Could not show this image.", "Não foi possível mostrar esta imagem.");
+                Paragraph::new(text).style(DIM).wrap(Wrap { trim: true }).render(area, screen);
                 return;
             }
         };
-        // Cabe na área sem distorcer, e sem ampliar imagens pequenas.
-        let (maximo_x, maximo_y) = (usize::from(area.width), usize::from(area.height) * 2);
-        let escala = (maximo_x as f32 / imagem.largura as f32)
-            .min(maximo_y as f32 / imagem.altura as f32)
-            .min(1.0);
-        let largura = ((imagem.largura as f32 * escala) as usize).clamp(1, maximo_x.max(1));
-        let altura = ((imagem.altura as f32 * escala) as usize).clamp(1, maximo_y.max(1));
-        for y in 0..altura.div_ceil(2).min(area.height.into()) {
-            for x in 0..largura.min(area.width.into()) {
-                let cima = media(imagem, x, y * 2, largura, altura);
-                let baixo = if y * 2 + 1 < altura {
-                    media(imagem, x, y * 2 + 1, largura, altura)
-                } else {
-                    Color::Reset
-                };
-                let posicao = (area.x + x as u16, area.y + y as u16);
-                tela[posicao].set_symbol("▀").set_style(Style::new().fg(cima).bg(baixo));
+        // Fits the area without distortion, and without enlarging small images.
+        let (maximum_x, maximum_y) = (usize::from(area.width), usize::from(area.height) * 2);
+        let scale = (maximum_x as f32 / image.width as f32).min(maximum_y as f32 / image.height as f32).min(1.0);
+        let width = ((image.width as f32 * scale) as usize).clamp(1, maximum_x.max(1));
+        let height = ((image.height as f32 * scale) as usize).clamp(1, maximum_y.max(1));
+        for y in 0..height.div_ceil(2).min(area.height.into()) {
+            for x in 0..width.min(area.width.into()) {
+                let top = average(image, x, y * 2, width, height);
+                let bottom =
+                    if y * 2 + 1 < height { average(image, x, y * 2 + 1, width, height) } else { Color::Reset };
+                let position = (area.x + x as u16, area.y + y as u16);
+                screen[position].set_symbol("▀").set_style(Style::new().fg(top).bg(bottom));
             }
         }
     }
 
-    /// Caminho completo da linha selecionada, que na lista pode estar cortado.
-    fn desenhar_detalhe(&self, tela: &mut Buffer, area: Rect) {
-        let caminho = match self.sessao.linhas().get(self.escolhida) {
-            Some(Linha::Arquivo(g, a)) => &self.sessao.grupos[*g].arquivos[*a].caminho,
-            Some(Linha::Pasta(p)) => &self.sessao.pastas_vazias[*p].caminho,
+    /// Full path of the highlighted row, which may be cut off in the list.
+    fn draw_detail(&self, screen: &mut Buffer, area: Rect) {
+        let path = match self.session.rows().get(self.selected_index) {
+            Some(Row::FileEntry(g, a)) => &self.session.groups[*g].files[*a].path,
+            Some(Row::Folder(p)) => &self.session.empty_folders[*p].path,
             _ => return,
         };
-        tela.set_stringn(1, area.y, caminho.to_string_lossy(), usize::from(area.width) - 2, FRACO);
+        screen.set_stringn(1, area.y, path.to_string_lossy(), usize::from(area.width) - 2, DIM);
     }
 
-    fn desenhar_situacao(&self, tela: &mut Buffer, area: Rect) {
-        let largura = usize::from(area.width) - 2;
-        let Some((texto, fracao)) = self.sessao.andamento() else {
-            tela.set_stringn(1, area.y, &self.sessao.situacao, largura, NORMAL);
+    fn draw_status(&self, screen: &mut Buffer, area: Rect) {
+        let width = usize::from(area.width) - 2;
+        let Some((text, fraction)) = self.session.progress_text() else {
+            screen.set_stringn(1, area.y, self.session.message(), width, NORMAL);
             return;
         };
-        let texto = tf!("{texto} (Esc cancels)", "{texto} (Esc cancela)");
+        let text = tf!("{text} (Esc cancels)", "{text} (Esc cancela)");
         let mut x = 1;
-        if let Some(fracao) = fracao {
-            // Medidor do htop: [|||||     40%]
-            let cheios = (fracao * 20.0).round() as usize;
-            let barra = format!("{:<20}", "|".repeat(cheios.min(20)));
-            tela.set_string(1, area.y, "[", NORMAL.add_modifier(Modifier::BOLD));
-            tela.set_string(2, area.y, barra, Style::new().fg(Color::Green));
-            tela.set_string(22, area.y, format!("{:>4.0}%]", fracao * 100.0), NORMAL);
+        if let Some(fraction) = fraction {
+            // htop meter: [|||||     40%]
+            let filled = (fraction * 20.0).round() as usize;
+            let bar = format!("{:<20}", "|".repeat(filled.min(20)));
+            screen.set_string(1, area.y, "[", NORMAL.add_modifier(Modifier::BOLD));
+            screen.set_string(2, area.y, bar, Style::new().fg(Color::Green));
+            screen.set_string(22, area.y, format!("{:>4.0}%]", fraction * 100.0), NORMAL);
             x = 29;
         }
-        tela.set_stringn(x, area.y, texto, (largura + 1).saturating_sub(x.into()), NORMAL);
+        screen.set_stringn(x, area.y, text, (width + 1).saturating_sub(x.into()), NORMAL);
     }
 
-    fn desenhar_rodape(&mut self, tela: &mut Buffer, area: Rect) {
-        tela.set_style(area, SELECAO);
-        // Nomes completos quando cabem; curtos em terminais de 80 colunas.
-        let largo = area.width >= 100;
-        let nome = |curto, longo| if largo { longo } else { curto };
-        let mut botoes = vec![
-            ("F1", t("Help", "Ajuda"), Acao::Ajuda),
-            ("F2", t("Folder", "Pasta"), Acao::Pasta),
-            ("F3", nome(t("Keep oldest", "Fica antigo"), t("All but oldest", "Todos menos o antigo")), Acao::MarcarTodos(Fica::MaisAntigo)),
-            ("F4", nome(t("Keep orig.", "Fica original"), t("All but original", "Todos menos o original")), Acao::MarcarTodos(Fica::Original)),
-            ("F5", nome(t("Search", "Busca"), t("Search", "Buscar")), Acao::Procurar),
-            ("F6", t("None", "Nenhum"), Acao::DesmarcarTodos),
-            ("F9", t("Delete", "Apagar"), Acao::Apagar),
-            ("F10", t("Quit", "Sair"), Acao::Sair),
+    fn draw_footer(&mut self, screen: &mut Buffer, area: Rect) {
+        screen.set_style(area, HIGHLIGHT);
+        // Full names when they fit; short ones on 80-column terminals.
+        let wide = area.width >= 100;
+        let name = |short, long| if wide { long } else { short };
+        let mut buttons = vec![
+            ("F1", t("Help", "Ajuda"), Action::Help),
+            ("F2", t("Folder", "Pasta"), Action::Folder),
+            (
+                "F3",
+                name(t("Keep oldest", "Fica antigo"), t("All but oldest", "Todos menos o antigo")),
+                Action::SelectAll(Keep::Oldest),
+            ),
+            (
+                "F4",
+                name(t("Keep orig.", "Fica original"), t("All but original", "Todos menos o original")),
+                Action::SelectAll(Keep::Original),
+            ),
+            ("F5", name(t("Search", "Busca"), t("Search", "Buscar")), Action::RunSearch),
+            ("F6", t("None", "Nenhum"), Action::ClearAll),
+            ("F9", t("Delete", "Apagar"), Action::Delete),
+            ("F10", t("Quit", "Sair"), Action::Quit),
         ];
-        if self.sessao.buscou_pastas {
-            botoes.insert(6, ("F7", nome(t("Empty", "Vazias"), t("All empty", "Todas as vazias")), Acao::MarcarPastas));
+        if self.session.searched_folders {
+            buttons.insert(
+                6,
+                ("F7", name(t("Empty", "Vazias"), t("All empty", "Todas as vazias")), Action::SelectFolders),
+            );
         }
-        let folga = if largo { " " } else { "" };
+        let gap = if wide { " " } else { "" };
         let mut x = 0;
-        for (tecla, nome, acao) in botoes {
+        for (key, name, action) in buttons {
             if x >= area.width {
                 break;
             }
-            x = self.botao(tela, x, area.y, tecla, TECLA, acao.clone());
-            x = self.botao(tela, x, area.y, &format!("{nome}{folga}"), SELECAO, acao);
+            x = self.button(screen, x, area.y, key, KEY, action.clone());
+            x = self.button(screen, x, area.y, &format!("{name}{gap}"), HIGHLIGHT, action);
         }
-        if let Some(resumo) = self.sessao.resumo_dos_marcados() {
-            let texto = format!("{resumo} ");
-            let largura = Line::from(texto.as_str()).width() as u16;
-            if x + largura < area.width {
-                tela.set_string(area.width - largura, area.y, texto, SELECAO);
+        if let Some(summary) = self.session.selection_summary() {
+            let text = format!("{summary} ");
+            let width = Line::from(text.as_str()).width() as u16;
+            if x + width < area.width {
+                screen.set_string(area.width - width, area.y, text, HIGHLIGHT);
             }
         }
     }
 
-    // ------------------------------------------------------------- diálogos
+    // ----------------------------------------------------------------------- dialogs
 
-    fn desenhar_pergunta(&mut self, tela: &mut Buffer, area: Rect) {
-        let Some(pergunta) = &self.sessao.pergunta else { return };
-        let texto = Paragraph::new(pergunta.texto.clone()).wrap(Wrap { trim: true });
-        let largura = area.width.min(66);
-        // Altura aproximada: cada parágrafo quebrado na largura, com folga.
-        let linhas: usize =
-            pergunta.texto.lines().map(|l| l.chars().count() / (usize::from(largura) - 8) + 1).sum();
-        let dentro = caixa(tela, area, largura, linhas as u16 + 4, t("Confirm", "Confirmação"));
-        texto.render(Rect { height: dentro.height.saturating_sub(2), ..dentro }, tela);
-        let y = dentro.bottom().saturating_sub(1);
-        let estilo = |ativo| if ativo { SELECAO } else { NORMAL.add_modifier(Modifier::BOLD) };
-        let meio = dentro.x + dentro.width / 2;
-        self.botao(tela, meio - 11, y, t("[  No  ]", "[  Não  ]"), estilo(!self.sim), Acao::Responder(false));
-        self.botao(tela, meio + 2, y, t("[  Yes  ]", "[  Sim  ]"), estilo(self.sim), Acao::Responder(true));
+    fn draw_question(&mut self, screen: &mut Buffer, area: Rect) {
+        let Some(question) = &self.session.question else { return };
+        let text = Paragraph::new(question.text.clone()).wrap(Wrap { trim: true });
+        let width = area.width.min(66);
+        // Approximate height: each paragraph wrapped to the width, with some slack.
+        let rows: usize = question.text.lines().map(|l| l.chars().count() / (usize::from(width) - 8) + 1).sum();
+        let inside = dialog_box(screen, area, width, rows as u16 + 4, t("Confirm", "Confirmação"));
+        text.render(Rect { height: inside.height.saturating_sub(2), ..inside }, screen);
+        let y = inside.bottom().saturating_sub(1);
+        let style = |active| if active { HIGHLIGHT } else { NORMAL.add_modifier(Modifier::BOLD) };
+        let middle = inside.x + inside.width / 2;
+        self.button(screen, middle - 11, y, t("[  No  ]", "[  Não  ]"), style(!self.yes), Action::Answer(false));
+        self.button(screen, middle + 2, y, t("[  Yes  ]", "[  Sim  ]"), style(self.yes), Action::Answer(true));
     }
 
-    fn desenhar_dialogo(&mut self, tela: &mut Buffer, area: Rect) {
-        // Tira o diálogo durante o desenho para poder anotar os botões.
-        let Some(mut dialogo) = self.dialogo.take() else { return };
-        match &mut dialogo {
-            Dialogo::Ajuda => {
-                let dentro = caixa(tela, area, 68, 24, &tf!("{} - Help", "{} - Ajuda", crate::NOME));
-                Paragraph::new(t(AJUDA_EN, AJUDA_PT)).wrap(Wrap { trim: false }).render(dentro, tela);
-                self.alvos.push((area, Acao::Fechar)); // clique em qualquer lugar
+    fn draw_dialog(&mut self, screen: &mut Buffer, area: Rect) {
+        // Takes the dialog out during the drawing so the buttons can be noted.
+        let Some(mut dialog) = self.dialog.take() else { return };
+        match &mut dialog {
+            Dialog::Help => {
+                let inside = dialog_box(screen, area, 68, 24, &tf!("{} - Help", "{} - Ajuda", crate::NAME));
+                Paragraph::new(t(HELP_EN, HELP_PT)).wrap(Wrap { trim: false }).render(inside, screen);
+                self.targets.push((area, Action::CloseDialog)); // click anywhere
             }
-            Dialogo::Imagem => {
-                let (largura, altura) = (area.width.min(100), area.height - 2);
-                let dentro = caixa(tela, area, largura, altura, t("Image (any key closes)", "Imagem (qualquer tecla fecha)"));
-                self.desenhar_imagem(tela, dentro);
-                self.alvos.push((area, Acao::Fechar));
+            Dialog::Image => {
+                let (width, height) = (area.width.min(100), area.height - 2);
+                let inside = dialog_box(
+                    screen,
+                    area,
+                    width,
+                    height,
+                    t("Image (any key closes)", "Imagem (qualquer tecla fecha)"),
+                );
+                self.draw_image(screen, inside);
+                self.targets.push((area, Action::CloseDialog));
             }
-            Dialogo::Avisos { topo } => {
-                let avisos = &self.sessao.avisos;
-                let altura = (avisos.len() as u16).saturating_mul(2).saturating_add(4);
-                let altura = altura.min(area.height - 2);
-                let dentro = caixa(tela, area, area.width - 4, altura, t(
-                    "Not checked or not deleted",
-                    "Não verificados ou não apagados",
-                ));
-                let mut texto = Text::default();
-                for (caminho, motivo) in avisos.iter().skip(*topo).take(area.height.into()) {
-                    texto.push_line(Line::from(caminho.to_string_lossy().into_owned()));
-                    texto.push_line(Line::styled(format!("   {motivo}"), GRUPO));
+            Dialog::Warnings { top_row } => {
+                let warnings = &self.session.warnings;
+                let height = (warnings.len() as u16).saturating_mul(2).saturating_add(4);
+                let height = height.min(area.height - 2);
+                let inside = dialog_box(
+                    screen,
+                    area,
+                    area.width - 4,
+                    height,
+                    t("Not checked or not deleted", "Não verificados ou não apagados"),
+                );
+                let mut text = Text::default();
+                for (path, reason) in warnings.iter().skip(*top_row).take(area.height.into()) {
+                    text.push_line(Line::from(path.to_string_lossy().into_owned()));
+                    text.push_line(Line::styled(format!("   {reason}"), GROUP));
                 }
-                Paragraph::new(texto).render(Rect { height: dentro.height - 1, ..dentro }, tela);
-                self.botao(tela, dentro.x, dentro.bottom() - 1, t("[ Close ]", "[ Fechar ]"), SELECAO, Acao::Fechar);
+                Paragraph::new(text).render(Rect { height: inside.height - 1, ..inside }, screen);
+                self.button(
+                    screen,
+                    inside.x,
+                    inside.bottom() - 1,
+                    t("[ Close ]", "[ Fechar ]"),
+                    HIGHLIGHT,
+                    Action::CloseDialog,
+                );
             }
-            Dialogo::Configuracoes { escolhido } => {
-                self.desenhar_configuracoes(tela, area, *escolhido);
+            Dialog::Settings { chosen } => {
+                self.draw_settings(screen, area, *chosen);
             }
-            Dialogo::Seletor(seletor) => self.desenhar_seletor(tela, area, seletor),
+            Dialog::Picker(picker) => self.draw_picker(screen, area, picker),
         }
-        self.dialogo = Some(dialogo);
+        self.dialog = Some(dialog);
     }
 
-    fn desenhar_configuracoes(&mut self, tela: &mut Buffer, area: Rect, escolhido: usize) {
-        let altura = Ajuste::TODOS.len() as u16 + 8;
-        let dentro = caixa(tela, area, 60, altura, t("Settings", "Configurações"));
-        let largura = usize::from(dentro.width);
-        let mut y = dentro.y;
-        // Em terminais baixos, o que não couber fica de fora.
-        let fim = dentro.bottom().saturating_sub(1);
-        for (i, ajuste) in Ajuste::TODOS.into_iter().enumerate() {
-            if y >= fim {
+    fn draw_settings(&mut self, screen: &mut Buffer, area: Rect, chosen: usize) {
+        let height = Setting::ALL.len() as u16 + 8;
+        let inside = dialog_box(screen, area, 60, height, t("Settings", "Configurações"));
+        let width = usize::from(inside.width);
+        let mut y = inside.y;
+        // On short terminals, what does not fit is left out.
+        let end = inside.bottom().saturating_sub(1);
+        for (i, setting) in Setting::ALL.into_iter().enumerate() {
+            if y >= end {
                 break;
             }
-            let opcao = ajuste.opcoes()[self.sessao.config.escolhida(ajuste)];
-            let texto = format!("{:<20}< {opcao} >", ajuste.titulo());
-            let estilo = if i == escolhido { SELECAO } else { NORMAL };
-            let faixa = Rect::new(dentro.x, y, dentro.width, 1);
-            tela.set_style(faixa, estilo);
-            tela.set_stringn(faixa.x, y, texto, largura, estilo);
-            self.alvos.push((faixa, Acao::Ajustar(i)));
+            let option = setting.options()[self.session.config.selected_index(setting)];
+            let text = format!("{:<20}< {option} >", setting.title());
+            let style = if i == chosen { HIGHLIGHT } else { NORMAL };
+            let range = Rect::new(inside.x, y, inside.width, 1);
+            screen.set_style(range, style);
+            screen.set_stringn(range.x, y, text, width, style);
+            self.targets.push((range, Action::Adjust(i)));
             y += 1;
         }
-        let programa = format!("{} {} - {}", crate::NOME, env!("CARGO_PKG_VERSION"), t("MIT License", "Licença MIT"));
-        let autor = tf!("Author: {}", "Autor: {}", crate::AUTOR);
+        let program = format!("{} {} - {}", crate::NAME, env!("CARGO_PKG_VERSION"), t("MIT License", "Licença MIT"));
+        let author = tf!("Author: {}", "Autor: {}", crate::AUTHOR);
         y += 1;
-        for (texto, estilo) in [(programa.as_str(), FRACO), (&autor, FRACO), (crate::SITE_DO_AUTOR, LINK)] {
-            if y >= fim {
+        for (text, style) in [(program.as_str(), DIM), (&author, DIM), (crate::AUTHOR_SITE, LINK)] {
+            if y >= end {
                 break;
             }
-            tela.set_stringn(dentro.x, y, texto, largura, estilo);
-            if estilo == LINK {
-                self.alvos.push((Rect::new(dentro.x, y, dentro.width, 1), Acao::SiteDoAutor));
+            screen.set_stringn(inside.x, y, text, width, style);
+            if style == LINK {
+                self.targets.push((Rect::new(inside.x, y, inside.width, 1), Action::OpenAuthorSite));
             }
             y += 1;
         }
-        let x = self.botao(tela, dentro.x, fim, t("[ Close ]", "[ Fechar ]"), SELECAO, Acao::Fechar);
-        let dica = t("↑↓ choose, ←→ change", "↑↓ escolhem, ←→ mudam");
-        tela.set_stringn(x + 2, fim, dica, usize::from(dentro.right().saturating_sub(x + 2)), FRACO);
+        let x = self.button(screen, inside.x, end, t("[ Close ]", "[ Fechar ]"), HIGHLIGHT, Action::CloseDialog);
+        let hint = t("↑↓ choose, ←→ change", "↑↓ escolhem, ←→ mudam");
+        screen.set_stringn(x + 2, end, hint, usize::from(inside.right().saturating_sub(x + 2)), DIM);
     }
 
-    fn desenhar_seletor(&mut self, tela: &mut Buffer, area: Rect, seletor: &mut Seletor) {
-        let dentro = caixa(tela, area, area.width.min(90), area.height - 2, t("Folder to search", "Pasta onde procurar"));
-        let largura = usize::from(dentro.width);
+    fn draw_picker(&mut self, screen: &mut Buffer, area: Rect, picker: &mut Picker) {
+        let inside =
+            dialog_box(screen, area, area.width.min(90), area.height - 2, t("Folder to search", "Pasta onde procurar"));
+        let width = usize::from(inside.width);
 
-        // Campo de texto: mostra o final quando não cabe, onde está o cursor.
-        let visivel = final_que_cabe(&seletor.texto, largura.saturating_sub(1));
-        let campo = Rect { height: 1, ..dentro };
-        let fundo = Style::new().fg(Color::White).bg(Color::Blue);
-        tela.set_style(campo, fundo);
-        let (fim, _) = tela.set_stringn(campo.x, campo.y, visivel, largura, fundo);
-        if seletor.escolhida.is_none() {
-            tela.set_string(fim, campo.y, " ", fundo.add_modifier(Modifier::REVERSED));
-        }
-
-        let lista = Rect::new(dentro.x, dentro.y + 2, dentro.width, dentro.height.saturating_sub(4));
-        let altura = usize::from(lista.height);
-        let escolhida = seletor.escolhida.unwrap_or(0);
-        if escolhida < seletor.topo {
-            seletor.topo = escolhida;
-        } else if escolhida >= seletor.topo + altura {
-            seletor.topo = escolhida + 1 - altura;
-        }
-        if !seletor.valida() {
-            tela.set_stringn(lista.x, lista.y, t("That folder does not exist.", "Essa pasta não existe."), largura, MARCADO);
-        }
-        for (y, i) in (lista.y..lista.bottom()).zip(seletor.topo..seletor.pastas.len()) {
-            let estilo = if seletor.escolhida == Some(i) { SELECAO } else { NORMAL };
-            let faixa = Rect::new(lista.x, y, lista.width, 1);
-            tela.set_style(faixa, estilo);
-            tela.set_stringn(lista.x, y, seletor.rotulo(i), largura, estilo);
-            self.alvos.push((faixa, Acao::Entrar(i)));
+        // Text field: when it does not fit, shows the end, where the cursor is.
+        let visible = ending_that_fits(&picker.text, width.saturating_sub(1));
+        let field = Rect { height: 1, ..inside };
+        let background = Style::new().fg(Color::White).bg(Color::Blue);
+        screen.set_style(field, background);
+        let (end, _) = screen.set_stringn(field.x, field.y, visible, width, background);
+        if picker.selected_index.is_none() {
+            screen.set_string(end, field.y, " ", background.add_modifier(Modifier::REVERSED));
         }
 
-        let y = dentro.bottom() - 1;
-        let x = self.botao(tela, dentro.x, y, t("[ F5 Search here ]", "[ F5 Procurar aqui ]"), SELECAO, Acao::Usar);
-        let x = self.botao(tela, x + 2, y, t("[ Esc Cancel ]", "[ Esc Cancelar ]"), NORMAL, Acao::Fechar);
-        let dica = t(
-            "↑↓ and Enter, or click: go into the folder",
-            "↑↓ e Enter ou clique: entrar na pasta",
+        let list = Rect::new(inside.x, inside.y + 2, inside.width, inside.height.saturating_sub(4));
+        let height = usize::from(list.height);
+        let selected_index = picker.selected_index.unwrap_or(0);
+        if selected_index < picker.top_row {
+            picker.top_row = selected_index;
+        } else if selected_index >= picker.top_row + height {
+            picker.top_row = selected_index + 1 - height;
+        }
+        if !picker.is_valid() {
+            screen.set_stringn(
+                list.x,
+                list.y,
+                t("That folder does not exist.", "Essa pasta não existe."),
+                width,
+                SELECTED,
+            );
+        }
+        for (y, i) in (list.y..list.bottom()).zip(picker.top_row..picker.folders.len()) {
+            let style = if picker.selected_index == Some(i) { HIGHLIGHT } else { NORMAL };
+            let range = Rect::new(list.x, y, list.width, 1);
+            screen.set_style(range, style);
+            screen.set_stringn(list.x, y, picker.label(i), width, style);
+            self.targets.push((range, Action::EnterFolder(i)));
+        }
+
+        let y = inside.bottom() - 1;
+        let x = self.button(
+            screen,
+            inside.x,
+            y,
+            t("[ F5 Search here ]", "[ F5 Procurar aqui ]"),
+            HIGHLIGHT,
+            Action::UseFolder,
         );
-        tela.set_stringn(x + 2, y, dica, usize::from(dentro.right().saturating_sub(x + 2)), FRACO);
+        let x = self.button(screen, x + 2, y, t("[ Esc Cancel ]", "[ Esc Cancelar ]"), NORMAL, Action::CloseDialog);
+        let hint = t("↑↓ and Enter, or click: go into the folder", "↑↓ e Enter ou clique: entrar na pasta");
+        screen.set_stringn(x + 2, y, hint, usize::from(inside.right().saturating_sub(x + 2)), DIM);
     }
 }
 
-/// Cor média do pedaço da imagem que corresponde ao ponto (x, y) de uma versão
-/// reduzida para largura × altura. Transparência vira fundo escuro.
-fn media(imagem: &Imagem, x: usize, y: usize, largura: usize, altura: usize) -> Color {
-    let faixa = |i: usize, partes: usize, total: usize| {
-        let inicio = (i * total / partes).min(total - 1);
-        inicio..((i + 1) * total / partes).clamp(inicio + 1, total)
+/// Average color of the part of the image that corresponds to the point (x, y)
+/// of a version reduced to width × height. Transparency becomes a dark
+/// background.
+fn average(image: &Image, x: usize, y: usize, width: usize, height: usize) -> Color {
+    let range = |i: usize, parts: usize, total: usize| {
+        let start = (i * total / parts).min(total - 1);
+        start..((i + 1) * total / parts).clamp(start + 1, total)
     };
-    let (mut soma, mut n) = ([0u32; 3], 0);
-    for py in faixa(y, altura, imagem.altura) {
-        for px in faixa(x, largura, imagem.largura) {
-            let pixel = &imagem.rgba[(py * imagem.largura + px) * 4..][..4];
-            for (total, cor) in soma.iter_mut().zip(pixel) {
-                *total += u32::from(*cor) * u32::from(pixel[3]) / 255;
+    let (mut sum, mut n) = ([0u32; 3], 0);
+    for py in range(y, height, image.height) {
+        for px in range(x, width, image.width) {
+            let pixel = &image.rgba[(py * image.width + px) * 4..][..4];
+            for (total, color) in sum.iter_mut().zip(pixel) {
+                *total += u32::from(*color) * u32::from(pixel[3]) / 255;
             }
             n += 1;
         }
     }
-    let [r, g, b] = soma.map(|total| (total / n) as u8);
+    let [r, g, b] = sum.map(|total| (total / n) as u8);
     Color::Rgb(r, g, b)
 }
 
-/// Limpa um retângulo no centro, desenha a moldura e devolve a área interna.
-fn caixa(tela: &mut Buffer, area: Rect, largura: u16, altura: u16, titulo: &str) -> Rect {
-    let (largura, altura) = (largura.min(area.width), altura.min(area.height));
-    let onde = Rect::new((area.width - largura) / 2, (area.height - altura) / 2, largura, altura);
-    Clear.render(onde, tela);
-    let bloco = Block::bordered().title(format!(" {titulo} "));
-    let dentro = bloco.inner(onde);
-    bloco.render(onde, tela);
-    // Uma coluna de folga de cada lado.
-    Rect { x: dentro.x + 1, width: dentro.width - 2, ..dentro }
+/// Clears a rectangle in the center, draws the frame and returns the inner
+/// area.
+fn dialog_box(screen: &mut Buffer, area: Rect, width: u16, height: u16, title: &str) -> Rect {
+    let (width, height) = (width.min(area.width), height.min(area.height));
+    let location = Rect::new((area.width - width) / 2, (area.height - height) / 2, width, height);
+    Clear.render(location, screen);
+    let block = Block::bordered().title(format!(" {title} "));
+    let inside = block.inner(location);
+    block.render(location, screen);
+    // One column of slack on each side.
+    Rect { x: inside.x + 1, width: inside.width - 2, ..inside }
 }
 
-/// Corta o começo do texto se ele não couber em `cabe` colunas.
-fn final_que_cabe(texto: &str, cabe: usize) -> String {
-    if Line::from(texto).width() <= cabe {
-        return texto.to_string();
+/// Cuts the beginning of the text if it does not fit in `fits` columns.
+fn ending_that_fits(text: &str, fits: usize) -> String {
+    if Line::from(text).width() <= fits {
+        return text.to_string();
     }
-    let mut letras = texto.chars();
-    while letras.next().is_some() {
-        if Line::from(letras.as_str()).width() < cabe {
+    let mut letters = text.chars();
+    while letters.next().is_some() {
+        if Line::from(letters.as_str()).width() < fits {
             break;
         }
     }
-    format!("…{}", letras.as_str())
+    format!("…{}", letters.as_str())
 }
 
-/// Largura das colunas da lista. As menos importantes somem em telas estreitas.
-struct Colunas([u16; 6]);
+/// Width of the list columns. The least important ones disappear on narrow
+/// screens.
+struct Columns([u16; 6]);
 
-impl Colunas {
-    fn para(largura: u16) -> Colunas {
-        let modificado = if largura >= 70 { 20 } else { 0 };
-        let observacao = if largura >= 95 { 28 } else { 0 };
-        let criado = if largura >= 140 { 20 } else { 0 };
-        let tamanho = 11;
-        let sobra = largura - modificado - observacao - criado - tamanho;
-        let pasta = if largura >= 85 { sobra * 45 / 100 } else { 0 };
-        Colunas([sobra - pasta, pasta, tamanho, modificado, criado, observacao])
+impl Columns {
+    fn for_width(width: u16) -> Columns {
+        let modified = if width >= 70 { 20 } else { 0 };
+        let note = if width >= 95 { 28 } else { 0 };
+        let created = if width >= 140 { 20 } else { 0 };
+        let size = 11;
+        let leftover = width - modified - note - created - size;
+        let folder = if width >= 85 { leftover * 45 / 100 } else { 0 };
+        Columns([leftover - folder, folder, size, modified, created, note])
     }
 
-    fn escrever(&self, tela: &mut Buffer, y: u16, campos: &[String; 6], estilo: Style, ultimo: Style) {
+    fn write(&self, screen: &mut Buffer, y: u16, fields: &[String; 6], style: Style, last_style: Style) {
         let mut x = 0;
-        for (i, (campo, largura)) in campos.iter().zip(self.0).enumerate() {
-            if largura > 1 {
-                let cabe = usize::from(largura) - 1; // um espaço entre colunas
-                let alinhado = match i {
-                    1 => final_que_cabe(campo, cabe), // o fim da pasta diz mais que o começo
-                    2 => format!("{campo:>cabe$}"),
-                    _ => campo.clone(),
+        for (i, (field, width)) in fields.iter().zip(self.0).enumerate() {
+            if width > 1 {
+                let fits = usize::from(width) - 1; // one space between columns
+                let aligned = match i {
+                    1 => ending_that_fits(field, fits), // the end of the folder says more than its beginning
+                    2 => format!("{field:>fits$}"),
+                    _ => field.clone(),
                 };
-                let estilo = if i == 5 { ultimo } else { estilo };
-                tela.set_stringn(x, y, alinhado, cabe, estilo);
+                let style = if i == 5 { last_style } else { style };
+                screen.set_stringn(x, y, aligned, fits, style);
             }
-            x += largura;
+            x += width;
         }
     }
 }
 
-impl Seletor {
-    fn novo(pasta: &Path) -> Seletor {
-        let mut seletor = Seletor {
-            texto: pasta.to_string_lossy().into_owned(),
-            pastas: Vec::new(),
-            escolhida: None,
-            topo: 0,
+impl Picker {
+    fn new(folder: &Path) -> Picker {
+        let mut picker = Picker {
+            text: folder.to_string_lossy().into_owned(),
+            folders: Vec::new(),
+            selected_index: None,
+            top_row: 0,
         };
-        seletor.listar();
-        seletor
+        picker.refresh();
+        picker
     }
 
-    fn valida(&self) -> bool {
-        Path::new(&self.texto).is_dir()
+    fn is_valid(&self) -> bool {
+        Path::new(&self.text).is_dir()
     }
 
-    /// Atualiza a lista de subpastas conforme o texto.
-    fn listar(&mut self) {
-        self.pastas.clear();
-        (self.escolhida, self.topo) = (None, 0);
-        let atual = PathBuf::from(&self.texto);
-        if let Ok(itens) = std::fs::read_dir(&atual) {
-            self.pastas = itens
-                .flatten()
-                .map(|item| item.path())
-                .filter(|p| p.is_dir() && !nome(p).starts_with('.'))
-                .collect();
-            self.pastas.sort_by_key(|p| nome(p).to_lowercase());
+    /// Updates the list of subfolders to match the text.
+    fn refresh(&mut self) {
+        self.folders.clear();
+        (self.selected_index, self.top_row) = (None, 0);
+        let current = PathBuf::from(&self.text);
+        if let Ok(items) = std::fs::read_dir(&current) {
+            self.folders =
+                items.flatten().map(|item| item.path()).filter(|p| p.is_dir() && !name(p).starts_with('.')).collect();
+            self.folders.sort_by_key(|p| name(p).to_lowercase());
         }
-        match atual.parent() {
-            Some(acima) if !acima.as_os_str().is_empty() => {
-                self.pastas.insert(0, acima.to_path_buf());
+        match current.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => {
+                self.folders.insert(0, parent.to_path_buf());
             }
-            // No topo de uma unidade do Windows, oferece as outras.
+            // At the top of a Windows drive, offers the other ones.
             _ if cfg!(windows) => {
-                let unidades = ('A'..='Z')
-                    .map(|letra| PathBuf::from(format!("{letra}:\\")))
-                    .filter(|u| *u != atual && u.is_dir());
-                self.pastas.splice(0..0, unidades);
+                let drives = ('A'..='Z')
+                    .map(|letter| PathBuf::from(format!("{letter}:\\")))
+                    .filter(|u| *u != current && u.is_dir());
+                self.folders.splice(0..0, drives);
             }
             _ => {}
         }
     }
 
-    fn rotulo(&self, i: usize) -> String {
-        let pasta = &self.pastas[i];
-        if Path::new(&self.texto).parent() == Some(pasta) {
+    fn label(&self, i: usize) -> String {
+        let folder = &self.folders[i];
+        if Path::new(&self.text).parent() == Some(folder) {
             t("../  (parent folder)", "../  (pasta acima)").into()
-        } else if pasta.parent().is_none() {
-            pasta.to_string_lossy().into_owned() // unidade, como D:\
+        } else if folder.parent().is_none() {
+            folder.to_string_lossy().into_owned() // a drive, such as D:\
         } else {
-            format!("{}/", nome(pasta))
+            format!("{}/", name(folder))
         }
     }
 }
 
-/// Tecla que confirma uma pergunta: Y em inglês e S em português.
-fn letra_do_sim() -> char {
+/// Key that confirms a question: Y in English and S in Portuguese.
+fn yes_letter() -> char {
     t("y", "s").chars().next().unwrap()
 }
 
-fn nome(pasta: &Path) -> String {
-    pasta.file_name().unwrap_or_default().to_string_lossy().into_owned()
+fn name(folder: &Path) -> String {
+    folder.file_name().unwrap_or_default().to_string_lossy().into_owned()
 }
 
 #[cfg(test)]
-#[path = "testes_terminal.rs"]
-mod testes;
+#[path = "terminal_tests.rs"]
+mod tests;

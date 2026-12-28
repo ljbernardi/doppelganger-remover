@@ -1,22 +1,22 @@
-//! Mensagens fora das telas e preparação do terminal.
+//! Messages outside the screens, and terminal preparation.
 //!
-//! No Linux isso é trivial. No Windows, um programa "de janela" não tem console
-//! nem saída de texto: as mensagens vão para uma caixa de diálogo, e o --cli
-//! precisa criar o próprio console.
+//! On Linux this is trivial. On Windows, a "windowed" program has no console
+//! and no text output: messages go to a dialog box, and --cli has to create its
+//! own console.
 
 #[cfg(not(windows))]
-mod sistema {
-    use crate::idioma::t;
+mod system {
+    use crate::language::t;
 
-    pub fn informar(texto: &str) {
-        println!("{texto}");
+    pub fn inform(text: &str) {
+        println!("{text}");
     }
 
-    pub fn erro(texto: &str) {
-        eprintln!("{texto}");
+    pub fn error(text: &str) {
+        eprintln!("{text}");
     }
 
-    pub fn preparar_terminal() -> Result<(), String> {
+    pub fn prepare_terminal() -> Result<(), String> {
         use std::io::IsTerminal;
         if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
             Ok(())
@@ -31,7 +31,7 @@ mod sistema {
 }
 
 #[cfg(windows)]
-mod sistema {
+mod system {
     use std::fs::OpenOptions;
     use std::io;
     use std::os::windows::io::IntoRawHandle;
@@ -40,85 +40,79 @@ mod sistema {
     use windows_sys::Win32::System::Console::*;
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-    use crate::idioma::tf;
+    use crate::language::tf;
 
-    /// Texto no formato das funções do Windows: UTF-16 terminado em zero.
-    fn largo(texto: &str) -> Vec<u16> {
-        texto.encode_utf16().chain([0]).collect()
+    /// Text in the format Windows functions expect: zero-terminated UTF-16.
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain([0]).collect()
     }
 
-    fn caixa(texto: &str, icone: MESSAGEBOX_STYLE) {
-        let (texto, titulo) = (largo(texto), largo(crate::NOME));
-        // Em uma thread própria: depois que a janela principal fecha, a fila de
-        // mensagens da thread dela pode ter um pedido de encerrar pendente, que
-        // fecharia a caixa antes de alguém ler.
-        let mostrar = move || {
-            // SAFETY: os dois textos terminam em zero e vivem até a chamada voltar.
-            unsafe { MessageBoxW(null_mut(), texto.as_ptr(), titulo.as_ptr(), MB_OK | icone) };
+    fn message_box(text: &str, icon: MESSAGEBOX_STYLE) {
+        let (text, title) = (wide(text), wide(crate::NAME));
+        // In a thread of its own: after the main window closes, its thread's message queue
+        // may hold a pending quit request, which would close the box before anyone could
+        // read it.
+        let show = move || {
+            // SAFETY: both texts are zero-terminated and live until the call returns.
+            unsafe { MessageBoxW(null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | icon) };
         };
-        let _ = std::thread::spawn(mostrar).join();
+        let _ = std::thread::spawn(show).join();
     }
 
-    pub fn informar(texto: &str) {
-        caixa(texto, MB_ICONINFORMATION);
+    pub fn inform(text: &str) {
+        message_box(text, MB_ICONINFORMATION);
     }
 
-    pub fn erro(texto: &str) {
-        caixa(texto, MB_ICONERROR);
+    pub fn error(text: &str) {
+        message_box(text, MB_ICONERROR);
     }
 
-    /// Cria uma janela de console só para o programa.
+    /// Creates a console window just for this program.
     ///
-    /// Aproveitar o console de quem chamou (cmd, PowerShell) não funciona: eles
-    /// não esperam um programa de janela terminar e continuariam lendo o mesmo
-    /// teclado, disputando cada tecla com o --cli.
-    pub fn preparar_terminal() -> Result<(), String> {
-        let abrir = || -> io::Result<()> {
-            // SAFETY: chamadas sem ponteiros. FreeConsole pode falhar se não
-            // havia console, e isso não importa.
+    /// Reusing the caller's console (cmd, PowerShell) does not work: they do
+    /// not wait for a windowed program to finish and would keep reading the
+    /// same keyboard, competing with --cli for every key.
+    pub fn prepare_terminal() -> Result<(), String> {
+        let open = || -> io::Result<()> {
+            // SAFETY: calls without pointers. FreeConsole may fail if there was no console,
+            // and that does not matter.
             unsafe {
                 FreeConsole();
                 if AllocConsole() == 0 {
                     return Err(io::Error::last_os_error());
                 }
             }
-            // Liga a entrada e as saídas padrão ao console recém-criado.
-            for (nome, destino) in [
-                ("CONIN$", STD_INPUT_HANDLE),
-                ("CONOUT$", STD_OUTPUT_HANDLE),
-                ("CONOUT$", STD_ERROR_HANDLE),
-            ] {
-                let arquivo = OpenOptions::new().read(true).write(true).open(nome)?;
-                // into_raw_handle: fica aberto até o programa terminar.
-                // SAFETY: o identificador é válido e não será fechado.
-                if unsafe { SetStdHandle(destino, arquivo.into_raw_handle() as _) } == 0 {
+            // Connects the standard input and outputs to the new console.
+            for (name, destination) in
+                [("CONIN$", STD_INPUT_HANDLE), ("CONOUT$", STD_OUTPUT_HANDLE), ("CONOUT$", STD_ERROR_HANDLE)]
+            {
+                let file = OpenOptions::new().read(true).write(true).open(name)?;
+                // into_raw_handle: stays open until the program ends.
+                // SAFETY: the handle is valid and will not be closed.
+                if unsafe { SetStdHandle(destination, file.into_raw_handle() as _) } == 0 {
                     return Err(io::Error::last_os_error());
                 }
             }
-            // Cores e posição do cursor chegam como códigos ANSI, que o console
-            // do Windows 10 e 11 só interpreta depois de avisado.
-            // SAFETY: `modo` é gravável e o identificador é o do console novo.
+            // Colors and cursor positions arrive as ANSI codes, which the Windows 10 and 11
+            // console only interprets when told to.
+            // SAFETY: `mode` is writable and the handle is the new console's.
             unsafe {
-                let saida = GetStdHandle(STD_OUTPUT_HANDLE);
-                let mut modo = 0;
-                if GetConsoleMode(saida, &mut modo) == 0
-                    || SetConsoleMode(
-                        saida,
-                        modo | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING,
-                    ) == 0
+                let output = GetStdHandle(STD_OUTPUT_HANDLE);
+                let mut mode = 0;
+                if GetConsoleMode(output, &mut mode) == 0
+                    || SetConsoleMode(output, mode | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING) == 0
                 {
                     return Err(io::Error::last_os_error());
                 }
             }
-            let titulo = largo(crate::NOME);
-            // SAFETY: texto terminado em zero.
-            unsafe { SetConsoleTitleW(titulo.as_ptr()) };
+            let title = wide(crate::NAME);
+            // SAFETY: zero-terminated text.
+            unsafe { SetConsoleTitleW(title.as_ptr()) };
             Ok(())
         };
-        abrir().map_err(|erro| {
-            tf!("Could not open the terminal: {erro}", "Não foi possível abrir o terminal: {erro}")
-        })
+        open()
+            .map_err(|error| tf!("Could not open the terminal: {error}", "Não foi possível abrir o terminal: {error}"))
     }
 }
 
-pub use sistema::{erro, informar, preparar_terminal};
+pub use system::{error, inform, prepare_terminal};

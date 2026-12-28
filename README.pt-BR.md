@@ -1,4 +1,4 @@
-# Doppelganger Remover
+# <img src="resources/icon.png" width="48" align="top" alt=""> Doppelganger Remover
 
 [English](README.md) | **Português**
 
@@ -11,9 +11,14 @@ dentro do terminal.
 
 ## Começar
 
-Gere o programa seguindo [o guia de compilação](BUILD.pt-BR.md). O resultado é um
-arquivo só, que não precisa de instalação. Abra o `doppel-remover.exe` (Windows) ou o
+Baixe o programa na [versão mais recente](https://github.com/ljbernardi/doppelganger-remover/releases/latest):
+`doppel-remover-windows.zip` ou `doppel-remover-linux.tar.gz`. É um arquivo só, que não
+precisa de instalação. Extraia, abra o `doppel-remover.exe` (Windows) ou o
 `doppel-remover` (Linux), escolha uma pasta e clique em Procurar.
+
+O `.exe` não é assinado, então o Windows pode mostrar "O Windows protegeu o computador"
+na primeira vez. Clique em "Mais informações" e depois em "Executar assim mesmo". Para
+compilar por conta própria, siga [o guia de compilação](BUILD.pt-BR.md).
 
 ```
 doppel-remover                    abre a janela
@@ -42,25 +47,24 @@ O programa abre em inglês. Para mudar, clique em **Settings** e escolha
 | Arquivo | Função |
 |---|---|
 | `src/main.rs` | lê as opções e escolhe a tela |
-| `src/motor.rs` | encontra os duplicados e as pastas vazias |
-| `src/escolha.rs` | decide qual arquivo de cada grupo fica |
-| `src/exclusao.rs` | apaga com segurança |
-| `src/sessao.rs` | estado e regras comuns às duas telas |
-| `src/janela.rs` | janela, com [egui](https://github.com/emilk/egui) |
+| `src/engine.rs` | encontra os duplicados e as pastas vazias |
+| `src/choice.rs` | decide qual arquivo de cada grupo fica |
+| `src/deletion.rs` | apaga com segurança |
+| `src/session.rs` | estado e regras comuns às duas telas |
+| `src/window.rs` | janela, com [egui](https://github.com/emilk/egui) |
 | `src/terminal.rs` | modo `--cli`, com [ratatui](https://ratatui.rs) |
-| `src/miniatura.rs` | lê e reduz as imagens em segundo plano |
+| `src/thumbnail.rs` | lê e reduz as imagens em segundo plano |
 | `src/config.rs` | configurações gravadas e o menu delas |
-| `src/idioma.rs` | textos em inglês e português |
-| `src/tema.rs` | tema claro ou escuro da janela |
-| `src/abertura.rs` | abre arquivos, com cuidado extra para programas |
+| `src/language.rs` | textos em inglês e português |
+| `src/theme.rs` | tema claro ou escuro da janela |
+| `src/opening.rs` | abre arquivos, com cuidado extra para programas |
 | `src/console.rs` | diferenças do Windows para mensagens e terminal |
-| `src/falha.rs` | mostra e grava em arquivo os erros fatais |
-| `src/texto.rs` | números e datas no formato de cada idioma |
-| `src/testes*.rs` | testes automáticos (`cargo test`) |
+| `src/crash.rs` | mostra e grava em arquivo os erros fatais |
+| `src/format.rs` | números e datas no formato de cada idioma |
+| `src/*tests.rs` | testes automáticos (`cargo test`) |
 
-`motor`, `escolha` e `exclusao` não conhecem as telas. As telas só desenham o que
-está em `sessao`, então uma regra nova entra em um lugar só. Os nomes e comentários
-do código estão em português.
+`engine`, `choice` e `deletion` não conhecem as telas. As telas só desenham o que
+está em `session`, então uma regra nova entra em um lugar só.
 
 ## Autor
 
